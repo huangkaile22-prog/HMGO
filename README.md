@@ -2,6 +2,10 @@
 
 鸿蒙原生围棋复盘工具。使用 ArkTS、ArkUI Canvas 和 C++ N-API，KataGo 在独立线程上使用 Eigen 和本机 CPU 推理。应用未申请联网权限。
 
+## 1.2.2 棋谱导入与导航
+
+选择 SGF 后通过系统文件描述符分块读取，只打开一次文件。解析成功后显示主线手数。开局时可用下一手和末手，切换分支、导入、前进和后退都会重新判断按钮状态。真机上已验证 94 手 SGF 的解析及前后导航。
+
 ## 1.2 走子与着手评价
 
 - 棋盘下方是开局、上一手、下一手、末手、停着。按下时缩放并变色，当前不可用的操作会置灰。正常落子、向前播放和提子使用短音效，可在设置中关闭落子声音。系统音量由设备控制。
@@ -44,11 +48,11 @@ powershell.exe -ExecutionPolicy Bypass -File .\tests\check-hap.ps1
 
 ## 支持范围
 
-支持 UTF-8 SGF 的首盘、落子、停着、根节点 AB/AW 单点摆子、PL、贴目、双方姓名、结果、注释及变化树。兼容野狐中国规则 KM[375]。导入上限 4 MB、5000 节点。不支持中途摆子、压缩坐标范围，导出不会原样保留未知属性、标记或原始规则。建议保留原谱。未实现野狐昵称在线抓谱、GPU/NPU 加速、外部引擎管理和多引擎并行。
+优先读取 UTF-8，支持带 BOM 的 UTF-16，并尝试兼容 GB18030 等旧编码。支持 SGF 的首盘、落子、停着、根节点 AB/AW 单点摆子、PL、贴目、双方姓名、结果、注释及变化树。兼容野狐中国规则 KM[375]。导入上限 4 MB、5000 节点。不支持中途摆子、压缩坐标范围，导出不会原样保留未知属性、标记或原始规则。建议保留原谱。未实现野狐昵称在线抓谱、GPU/NPU 加速、外部引擎管理和多引擎并行。
 
 ## 验证
 
-Node.js 24 执行 node tests/review.mjs 检查五档评价、统计和跳转目标。执行 node tests/markers.mjs 检查候选点绘制、深浅、对比度与视角。执行 node tests/game.mjs，可追加一个或多个 SGF 文件路径进行往返检查。tests/check-hap.ps1 核验包中 ArkTS 字节码、两种 ABI 的库和两个模型的 SHA-256。C++ 桥接代码包含 HOST_TEST 条件入口，便于在 Linux 主机向同一个 Engine 传入逐行 JSON 测试。
+Node.js 24 执行 node tests/record.mjs 用模拟文件描述符验证分块读取、编码与错误处理。执行 node tests/review.mjs 检查五档评价、统计和跳转目标。执行 node tests/markers.mjs 检查候选点绘制、深浅、对比度与视角。执行 node tests/game.mjs，可追加一个或多个 SGF 文件路径进行往返检查。tests/check-hap.ps1 核验包中 ArkTS 字节码、两种 ABI 的库和两个模型的 SHA-256。C++ 桥接代码包含 HOST_TEST 条件入口，便于在 Linux 主机向同一个 Engine 传入逐行 JSON 测试。
 
 本次在 Windows 完成鸿蒙 HAP 编译，在 WSL 用同源 C++ 引擎测试了两套权重、三种棋盘尺寸、7 盘棋的 21 个抽样局面，以及一盘 94 手棋的全部 95 个局面。已在 Mate 70 Pro 上验证首页、棋盘、续盘和本地分析。未对所有机型、每套主题的交互、文件选择和持续运行功耗做全面测试。
 
@@ -57,6 +61,7 @@ Node.js 24 执行 node tests/review.mjs 检查五档评价、统计和跳转目�
 - 功能参考 [LizzieYzy Next](https://github.com/wimi321/lizzieyzy-next)。本项目单独编写 ArkUI 界面、棋谱模块与原生桥接。
 - [KataGo](https://github.com/lightvector/KataGo/tree/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9) 的 C++ 源码子集位于 entry/src/main/cpp/kata，许可、贡献者和随附依赖声明保留在目录内。Eigen 3.4.0 来自 Debian 上游源码包，许可见 eigen-3.4.0/COPYING.*。
 - quick.bin.gz 来自该版本 KataGo 的 cpp/tests/models/g170-b6c96-s175395328-d26788732.bin.gz。net.bin.gz 与 [KataGo v1.17.1](https://github.com/lightvector/KataGo/releases/tag/v1.17.1) 的 b10c384h6nbttflrs.bin.gz SHA-256 一致。
+
 
 
 

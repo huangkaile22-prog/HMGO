@@ -1,3 +1,4 @@
+import { readRecord } from './RecordFile'
 import { StoneSound } from './StoneSound'
 import { uiMaterial } from '@kit.ArkUI'
 import { deviceInfo } from '@kit.BasicServicesKit'
@@ -299,7 +300,8 @@ struct Index {
   }
   jump(i:number):void {
     const previous=this.g.cur().depth
-    this.g.at=this.g.line()[Math.max(0,Math.min(this.total,i))]
+    const path=this.g.line()
+    this.g.at=path[Math.max(0,Math.min(path.length-1,i))]
     if(this.g.cur().depth>previous) this.ring()
     this.scheduleSave()
     this.refresh()
@@ -321,31 +323,35 @@ struct Index {
     this.pv=this.variation<0?[]:this.choices[i].pv.slice(0,this.opts.previewLength)
     this.draw()
   }
-  replace(g:Game):void {
+  replace(g:Game,imported:boolean=false):void {
+    const summary=g.n+' 路 · 共 '+(g.line().length-1)+' 手'
     const use=():void=>{
       this.selectedGrade=-1
       this.gradePage=0
       this.g=g
       this.enter()
       this.scheduleSave()
+      if(imported) this.toast('棋谱已打开，'+summary+'，点下一手开始复盘')
     }
     if(this.g.nodes.length===1 && !this.g.setup.length && !this.node.comment){use();return}
-    this.getUIContext().showAlertDialog({title:'替换当前棋谱？',message:'未导出的变化和注释会被覆盖。',
-      primaryButton:{value:'取消',action:()=>{}},secondaryButton:{value:'替换',action:use}})
+    this.getUIContext().showAlertDialog({title:imported?'打开所选棋谱？':'替换当前棋谱？',message:(imported?summary+'。':'')+'未导出的变化和注释会被覆盖。',
+      primaryButton:{value:'取消',action:()=>{}},secondaryButton:{value:imported?'打开':'替换',action:use}})
   }
   async open():Promise<void> {
     try {
       const pickerUI=new picker.DocumentViewPicker(this.ctx)
       const list=await pickerUI.select({maxSelectNumber:1})
       if(!list.length) return
-      const f=fs.openSync(list[0],fs.OpenMode.READ_ONLY)
-      let content=''
-      try {
-        if(fs.statSync(f.fd).size>4194304) throw Error('棋谱超过 4 MB')
-        content=fs.readTextSync(list[0])
-      } finally { fs.closeSync(f) }
-      this.replace(parseSGF(content))
-    } catch(e){this.toast((e as Error).message||'无法打开棋谱')}
+      const content=await readRecord(list[0])
+      const game=parseSGF(content)
+      console.info('HMGO SGF parsed: '+(game.line().length-1)+' moves')
+      this.replace(game,true)
+    } catch(e){
+      const err=e as Error
+      const reason=err.message||'文件读取失败，请检查文件是否已下载到本机。'
+      console.warn('HMGO SGF import failed')
+      this.getUIContext().showAlertDialog({title:'无法打开棋谱',message:reason,confirm:{value:'知道了',action:()=>{}}})
+    }
   }
   async exportGame():Promise<void> {
     try {
@@ -551,8 +557,13 @@ struct Index {
     this.jump(depth)
     this.pageScroll.scrollEdge(Edge.Top)
   }
+  canNavigate(id:number):boolean {
+    if(id<2) return this.node.depth>0
+    if(id<4) return this.node.depth<this.total
+    return true
+  }
   @Builder
-  navKey(id:number,name:string,icon:Resource,available:boolean,fn:()=>void){
+  navKey(id:number,name:string,icon:Resource,fn:()=>void){
     Button({type:ButtonType.Normal,stateEffect:true}){
       Column({space:1}){
         Image(icon).width(20).height(20).fillColor(this.pressed===id?'#FFFFFF':green)
@@ -562,7 +573,7 @@ struct Index {
       .backgroundColor(this.pressed===id?green:Color.Transparent)
       .scale({x:this.pressed===id?0.91:1,y:this.pressed===id?0.91:1})
       .animation({duration:90,curve:Curve.EaseOut})
-      .enabled(available).opacity(available?1:0.32)
+      .enabled(this.canNavigate(id)).opacity(this.canNavigate(id)?1:0.32)
       .onTouch((event:TouchEvent)=>{
         if(event.type===TouchType.Down) this.pressed=id
         if(event.type===TouchType.Up || event.type===TouchType.Cancel) this.pressed=-1
@@ -571,33 +582,36 @@ struct Index {
   @Builder
   playback(){
     Row({space:3}){
-      this.navKey(0,'开局',$r('app.media.nav_start'),this.node.depth>0,()=>this.jump(0))
-      this.navKey(1,'上一手',$r('app.media.nav_prev'),this.node.depth>0,()=>this.jump(this.node.depth-1))
-      this.navKey(2,'下一手',$r('app.media.nav_next'),this.node.depth<this.total,()=>this.jump(this.node.depth+1))
-      this.navKey(3,'末手',$r('app.media.nav_end'),this.node.depth<this.total,()=>this.jump(this.total))
+      this.navKey(0,'开局',$r('app.media.nav_start'),()=>this.jump(0))
+      this.navKey(1,'上一手',$r('app.media.nav_prev'),()=>this.jump(this.node.depth-1))
+      this.navKey(2,'下一手',$r('app.media.nav_next'),()=>this.jump(this.node.depth+1))
+      this.navKey(3,'末手',$r('app.media.nav_end'),()=>this.jump(this.total))
       Divider().vertical(true).height(26).color('#DFE4DD')
-      this.navKey(4,'停着',$r('app.media.nav_pass'),true,()=>this.play(-1))
+      this.navKey(4,'停着',$r('app.media.nav_pass'),()=>this.play(-1))
     }.width('100%').padding(5).backgroundColor('#F5FFFFFF').borderRadius(19)
       .shadow({radius:7,offsetY:2,color:'#102B362A'})
   }
+  modeOn(id:number):boolean {
+    return id===0 ? this.live : id===1 ? this.area : this.numbers
+  }
   @Builder
-  modeSwitch(name:string,value:boolean,fn:(v:boolean)=>void){
+  modeSwitch(name:string,id:number,fn:(v:boolean)=>void){
     Row({space:4}){
-      Text(name).fontSize(13).fontWeight(FontWeight.Medium).fontColor(value?green:gray)
-      Toggle({type:ToggleType.Switch,isOn:value}).selectedColor(green).switchPointColor(Color.White)
+      Text(name).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.modeOn(id)?green:gray)
+      Toggle({type:ToggleType.Switch,isOn:this.modeOn(id)}).selectedColor(green).switchPointColor(Color.White)
         .width(34).height(21).onChange(fn)
     }.height(38)
   }
   @Builder
   modes(){
     Row(){
-      this.modeSwitch('实时分析',this.live,(v:boolean)=>{
+      this.modeSwitch('实时分析',0,(v:boolean)=>{
         this.live=v
         this.storeOptions()
         if(!this.batch) this.start()
       })
-      this.modeSwitch('形势',this.area,(v:boolean)=>{this.area=v;this.storeOptions();this.draw()})
-      this.modeSwitch('手数',this.numbers,(v:boolean)=>{this.numbers=v;this.storeOptions();this.draw()})
+      this.modeSwitch('形势',1,(v:boolean)=>{this.area=v;this.storeOptions();this.draw()})
+      this.modeSwitch('手数',2,(v:boolean)=>{this.numbers=v;this.storeOptions();this.draw()})
     }.width('100%').padding({left:12,right:12,top:5,bottom:5}).backgroundColor('#FFFFFFFF')
       .borderRadius(17).justifyContent(FlexAlign.SpaceBetween)
   }
@@ -625,12 +639,12 @@ struct Index {
       .onClick(()=>{this.gradePage=0;this.selectedGrade=this.selectedGrade===k?-1:k})
   }
   @Builder
-  moveList(items:RatedMove[]){
+  moveList(k:number){
     Column({space:3}){
-      if(!items.length){
+      if(!this.report.counts[this.selectedSide][k]){
         Text('已评着手中暂无此类').fontSize(13).fontColor(gray).margin(10)
       }
-      ForEach(items.slice(this.gradePage*8,this.gradePage*8+8),(m:RatedMove)=>{
+      ForEach(this.report.select(this.selectedSide,k).slice(this.gradePage*8,this.gradePage*8+8),(m:RatedMove)=>{
         Button({type:ButtonType.Normal}){
           Row(){
             Text('第 '+m.depth+' 手').width(78).fontColor(dark).fontSize(14)
@@ -642,15 +656,15 @@ struct Index {
         }.width('100%').height(38).borderRadius(9).padding({left:10,right:10})
           .backgroundColor(this.node.depth===m.depth?'#DFEBE4':'#F7F7F4').onClick(()=>this.locate(m.depth))
       },(m:RatedMove)=>m.depth+'-'+m.color+'-'+m.name+'-'+m.loss)
-      if(items.length>8){
+      if(this.report.counts[this.selectedSide][k]>8){
         Row(){
           Button('上页').fontSize(12).fontColor(green).backgroundColor('#EAF0EB').height(30)
             .enabled(this.gradePage>0).onClick(()=>{this.gradePage--})
           Blank()
-          Text((this.gradePage+1)+' / '+Math.ceil(items.length/8)).fontSize(12).fontColor(gray)
+          Text((this.gradePage+1)+' / '+Math.ceil(this.report.counts[this.selectedSide][k]/8)).fontSize(12).fontColor(gray)
           Blank()
           Button('下页').fontSize(12).fontColor(green).backgroundColor('#EAF0EB').height(30)
-            .enabled((this.gradePage+1)*8<items.length).onClick(()=>{this.gradePage++})
+            .enabled((this.gradePage+1)*8<this.report.counts[this.selectedSide][k]).onClick(()=>{this.gradePage++})
         }.width('100%').margin({top:6})
       }
     }.width('100%').padding({top:3,bottom:6})
@@ -677,7 +691,7 @@ struct Index {
       Column(){
         ForEach([0,1,2,3,4],(k:number)=>{
           this.gradeLine(k)
-          if(this.selectedGrade===k){ this.moveList(this.report.select(this.selectedSide,k)) }
+          if(this.selectedGrade===k){ this.moveList(k) }
         })
       }.width('100%')
       Divider().color('#E8EAE6')
@@ -994,6 +1008,8 @@ struct Index {
     } else { this.workspace() }
   }
 }
+
+
 
 
 
