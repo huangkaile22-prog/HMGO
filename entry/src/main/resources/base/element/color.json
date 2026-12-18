@@ -2,7 +2,67 @@
   "color": [
     {
       "name": "background",
-      "value": "#F5F3EC"
+      "value": "#F6F5F7"
+    },
+    {
+      "name": "ink",
+      "value": "#282432"
+    },
+    {
+      "name": "muted",
+      "value": "#706A75"
+    },
+    {
+      "name": "card",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "inset",
+      "value": "#EEECF1"
+    },
+    {
+      "name": "accent0",
+      "value": "#A3445C"
+    },
+    {
+      "name": "accent1",
+      "value": "#98501E"
+    },
+    {
+      "name": "accent2",
+      "value": "#4E52A4"
+    },
+    {
+      "name": "accent3",
+      "value": "#305EA2"
+    },
+    {
+      "name": "accent4",
+      "value": "#353343"
+    },
+    {
+      "name": "grade0",
+      "value": "#8050A2"
+    },
+    {
+      "name": "grade1",
+      "value": "#3A5CBC"
+    },
+    {
+      "name": "grade2",
+      "value": "#566E81"
+    },
+    {
+      "name": "grade3",
+      "value": "#AC6016"
+    },
+    {
+      "name": "grade4",
+      "value": "#B03F37"
+    },
+    {
+      "name": "edge",
+      "value": "#00FFFFFF"
     }
   ]
 }

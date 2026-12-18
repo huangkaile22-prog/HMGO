@@ -1,8 +1,8 @@
 import { Options, candidateRate, marker, lettering } from './Options'
 import { Texture, stone } from './Skin'
-import { Game, Report, Choice, point, cols } from './Game'
+import { Game, Report, Choice, point, columnName } from './Game'
 
-const ink='#163D38'
+const ink='#302640'
 
 
 export function paint(ctx:CanvasRenderingContext2D,g:Game,r:Report|undefined,area:boolean,numbers:boolean,pv:string[],t:Texture,opts:Options):void {
@@ -32,14 +32,15 @@ export function paint(ctx:CanvasRenderingContext2D,g:Game,r:Report|undefined,are
     ctx.lineTo(t,w-o)
     ctx.stroke()
     if(!opts.coordinates) continue
+    const name=columnName(i,opts.coordinateStyle)
     for(const u of [o*0.36,w-o*0.36]){
-      ctx.fillText(cols.charAt(i),t,u)
+      ctx.fillText(name,t,u,d*0.94)
       ctx.fillText(String(n-i),u,t)
     }
   }
   ctx.fillStyle='#442C18'
   const s=n===9?2:3
-  if(opts.stars) for(const x of [s,(n-1)/2,n-1-s]){
+  for(const x of [s,(n-1)/2,n-1-s]){
     for(const y of [s,(n-1)/2,n-1-s]){
       if(n!==19 && (x===(n-1)/2)!==(y===(n-1)/2)) continue
       disc(o+x*d,o+y*d,d*0.116)
@@ -90,8 +91,8 @@ export function paint(ctx:CanvasRenderingContext2D,g:Game,r:Report|undefined,are
     const count=Math.min(opts.count,r.moveInfos.length)
     ctx.fillStyle=marker(i,count)
     disc(x,y,d*0.477)
-    ctx.lineWidth=d*(i===0?0.058:0.029)
-    ctx.strokeStyle=i===0?'#FFFAE7':'#06473E'
+    ctx.lineWidth=d*0.038
+    ctx.strokeStyle='#FFF8EA'
     ctx.stroke()
     const rate=candidateRate(m.winrate,g.cur().turn,opts.perspective)
     const text=Math.round(rate*100)+'%'
@@ -101,9 +102,31 @@ export function paint(ctx:CanvasRenderingContext2D,g:Game,r:Report|undefined,are
     ctx.save()
     ctx.translate(x,y)
     ctx.scale(Math.min(1,d*0.84/Math.max(1,width)),1)
+    ctx.strokeStyle='#10152B'
+    ctx.lineWidth=d*0.063
+    ctx.strokeText(text,0,0)
     ctx.fillText(text,0,0)
     ctx.restore()
   })
+  const next=g.recorded()
+  if(opts.showActual && next && next.p>=0 && !pv.length){
+    const x=X(next.p),y=Y(next.p)
+    const match=r?.moveInfos.slice(0,opts.count).some((m:Choice)=>point(m.move,n)===next.p)
+    if(!match){
+      ctx.save()
+      ctx.globalAlpha=0.76
+      stone(ctx,t,x,y,d,next.c===1)
+      ctx.restore()
+    }
+    ctx.beginPath()
+    ctx.arc(x,y,d*0.5,0,Math.PI*2)
+    ctx.strokeStyle='#FFF8EA'
+    ctx.lineWidth=d*0.14
+    ctx.stroke()
+    ctx.strokeStyle='#CE4B14'
+    ctx.lineWidth=d*0.086
+    ctx.stroke()
+  }
 }
 export function chart(ctx:CanvasRenderingContext2D,g:Game,threshold:number):void {
   const w=ctx.width,h=ctx.height,ids=g.line()
@@ -122,7 +145,7 @@ export function chart(ctx:CanvasRenderingContext2D,g:Game,threshold:number):void
     ctx.fill()
     if(prev){
       const loss=(prev.winrate-s.winrate)*(cur.c===1?1:-1)
-      ctx.strokeStyle=loss>=threshold/100?'#D55432':'#11786C'
+      ctx.strokeStyle=loss>=threshold/100?'#D55432':'#6955AC'
       ctx.lineWidth=2
       ctx.beginPath()
       ctx.moveTo(x(i-1),y(prev.winrate))

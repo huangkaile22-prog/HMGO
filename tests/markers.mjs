@@ -6,17 +6,17 @@ const moduleURL=src=>'data:text/javascript;base64,'+Buffer.from(stripTypeScriptT
 const opts=moduleURL(read('Options'))
 const {Options,candidateRate,marker,lettering}=await import(opts)
 const game=moduleURL(read('Game'))
-const { Game }=await import(game)
+const { Game,parseSGF,restore,snapshot,label }=await import(game)
 const paintSource=read('Paint').replace('Report, Choice,','').replace("from './Options'","from '"+opts+"'").replace("from './Game'","from '"+game+"'").replace(/import .* from '.\/Skin'/,'function stone(){}')
 const { paint }=await import(moduleURL(paintSource))
-const luminance=hex=>hex.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((l,v,i)=>l+v*[.2126,.7152,.0722][i],0)
 for(let n=1;n<=8;n++){
-  let prev=-1
+  let prev=256
   for(let i=0;i<n;i++){
-    const bg=luminance(marker(i,n)),fg=luminance(lettering(i,n))
-    assert(bg>prev)
-    assert((Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5,'contrast '+i+' '+n)
-    prev=bg
+    const bg=marker(i,n),alpha=parseInt(bg.slice(1,3),16)
+    assert.equal(bg.slice(3),'182453')
+    assert(alpha<prev && alpha>=110)
+    assert.equal(lettering(i,n),'#FFFFFF')
+    prev=alpha
   }
 }
 assert.equal(candidateRate(.37,2,0),.37)
@@ -33,5 +33,48 @@ for(const n of [9,13,19]) for(const count of [1,3,5,8]){
   assert.deepEqual(labels,['90%','80%','70%','60%','50%','40%','30%','20%'].slice(0,count))
 }
 assert.equal(read('Index').match(/this\.skinStrip\(\)/g).length,1)
-console.log('PASS: rank brightness, contrast, perspective, candidate labels and count on 9/13/19 boards')
+const sgf=parseSGF('(;SZ[9];B[ai](;W[];B[cc])(;W[bd]))')
+assert.equal(label(sgf.recorded().p,9),'A1')
+const marks=[],texts=[]
+const canvas=new Proxy({width:343,stroke(){marks.push(this.strokeStyle)},fillText(s){texts.push(s)},measureText(s){return {width:s.length*6}}},{get:(o,k)=>o[k]??(()=>{})})
+function drawsRing(pv=[],analysis=report){
+  marks.length=texts.length=0
+  paint(canvas,sgf,analysis,false,false,pv,{},options)
+  return marks.includes('#CE4B14')
+}
+assert(drawsRing())
+assert.equal(texts.filter(s=>s==='90%').length,1)
+assert(!drawsRing(['B1']))
+options.showActual=false
+assert(!drawsRing())
+options.showActual=true
+assert(drawsRing([],null))
+sgf.at=sgf.cur().children[0]
+sgf.cur().chosen=1
+assert.equal(label(sgf.recorded().p,9),'停着')
+assert(!drawsRing())
+assert.equal(restore(snapshot(sgf,0,32)).recorded().p,-1)
+sgf.at=sgf.cur().children[0]
+assert.equal(label(sgf.recorded().p,9),'C7')
+sgf.at=sgf.cur().children[0]
+assert.equal(sgf.recorded(),undefined)
+assert(!drawsRing())
+console.log('PASS: recorded move, overlap, preview, visibility, branches, pass, restore and end')
+console.log('PASS: rank opacity, uniform hue, perspective, candidate labels and count on 9/13/19 boards')
 
+for(const [style,last] of [[0,'T'],[1,'19'],[2,'十九']]){
+  options.coordinateStyle=style
+  options.coordinates=true
+  texts.length=0
+  paint(canvas,new Game(19),undefined,false,false,[],{},options)
+  assert.equal(texts.length,76)
+  assert.equal(texts[72],last)
+  assert.equal(texts[73],'1')
+  assert.equal(label(360,19,style),last+(style===0?'':'·')+'1')
+  assert.equal(label(-1,19,style),'停着')
+  options.coordinates=false
+  texts.length=0
+  paint(canvas,new Game(19),undefined,false,false,[],{},options)
+  assert.deepEqual(texts,[])
+}
+console.log('PASS: three coordinate systems, hidden labels and pass')

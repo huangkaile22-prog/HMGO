@@ -22,8 +22,15 @@ const sg='abcdefghijklmnopqrs'
 export function point(s:string,n:number):number {
   return s.toLowerCase()==='pass' ? -1 : (n-Number(s.substring(1)))*n+cols.indexOf(s[0])
 }
-export function label(p:number,n:number):string {
-  return p<0?'停着':cols.charAt(p%n)+(n-Math.floor(p/n))
+const chineseColumns:string[]=['一','二','三','四','五','六','七','八','九','十','十一','十二','十三','十四','十五','十六','十七','十八','十九']
+export function columnName(i:number,style:number):string {
+  if(style===1) return String(i+1)
+  if(style===2) return chineseColumns[i]
+  return cols.charAt(i)
+}
+export function label(p:number,n:number,style:number=0):string {
+  if(p<0) return '停着'
+  return columnName(p%n,style)+(style===0?'':'·')+(n-Math.floor(p/n))
 }
 export class Position {
   children:number[]=[]
@@ -70,6 +77,9 @@ export class Game {
     this.n=n
     this.komi=komi
     this.nodes.push(new Position(new Array<number>(n*n).fill(0)))
+  }
+  recorded():Position|undefined {
+    return this.nodes[this.cur().children[0]]
   }
   cur():Position { return this.nodes[this.at] }
   line():number[] {
@@ -266,7 +276,7 @@ export function restore(session:Session):Game {
 
 
 export const grades:string[]=['神之一手','好手','普通手','俗手','臭棋']
-export const gradeColors:string[]=['#8050A2','#1B735B','#566E81','#AC6016','#B03F37']
+export const gradeColors:string[]=['#8050A2','#3A5CBC','#566E81','#AC6016','#B03F37']
 export interface RatedMove {
   depth:number
   color:number
