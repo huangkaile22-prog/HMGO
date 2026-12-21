@@ -5,6 +5,7 @@ import engine from 'libentry.so'
 export default class EntryAbility extends UIAbility {
   private main?:window.Window
   private syncBars(mode?:ConfigurationConstant.ColorMode):void {
+    if(mode!==undefined) AppStorage.setOrCreate('darkHM',mode===ConfigurationConstant.ColorMode.COLOR_MODE_DARK)
     const ink=mode===ConfigurationConstant.ColorMode.COLOR_MODE_DARK?'#FFFFFF':'#18171C'
     this.main?.setWindowSystemBarProperties({
       statusBarColor:'#00000000',navigationBarColor:'#00000000',

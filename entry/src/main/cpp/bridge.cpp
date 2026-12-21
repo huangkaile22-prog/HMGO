@@ -33,10 +33,11 @@ class Engine {
     }
     if(id != version) return;
     int n=q.at("size"), limit=q.at("limit");
-    if((n!=19 && n!=13 && n!=9)||limit<2||limit>50000) throw StringError("Invalid board or visits");
-    Board b(n,n);
-    auto loc=[n](int p) {
-      if(p < -1 || p>=n*n) throw StringError("Invalid point");
+    int h=q.value("height",n);
+    if(n<2 || n>19 || h<2 || h>19||limit<2||limit>50000) throw StringError("Invalid board or visits");
+    Board b(n,h);
+    auto loc=[n,h](int p) {
+      if(p < -1 || p>=n*h) throw StringError("Invalid point");
       return p==-1 ? Board::PASS_LOC : Location::getLoc(p%n,p/n,n);
     };
     auto color=[](int c){return c==1 ? P_BLACK : P_WHITE;};
@@ -138,6 +139,7 @@ int main() {
 }
 #else
 #include <napi/native_api.h>
+#include "scanner.hpp"
 static Engine& getEngine(){ static Engine instance; return instance; }
 static napi_value submit(napi_env env,napi_callback_info info) {
   napi_value arg, ret;
@@ -159,9 +161,10 @@ static napi_value poll(napi_env env,napi_callback_info) {
 }
 static napi_value init(napi_env env,napi_value exports) {
   napi_property_descriptor props[]={
+    {"scan",nullptr,scanPhoto,nullptr,nullptr,nullptr,napi_default,nullptr},
     {"submit",nullptr,submit,nullptr,nullptr,nullptr,napi_default,nullptr},
     {"poll",nullptr,poll,nullptr,nullptr,nullptr,napi_default,nullptr}};
-  napi_define_properties(env,exports,2,props);
+  napi_define_properties(env,exports,std::size(props),props);
   return exports;
 }
 static napi_module module={1,0,nullptr,init,"entry",nullptr,{0}};

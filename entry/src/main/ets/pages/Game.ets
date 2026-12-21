@@ -10,6 +10,7 @@ export interface Report {
 }
 export interface Query {
   path:string
+  height:number
   size:number
   komi:number
   turn:number
@@ -19,8 +20,8 @@ export interface Query {
 }
 export const cols='ABCDEFGHJKLMNOPQRST'
 const sg='abcdefghijklmnopqrs'
-export function point(s:string,n:number):number {
-  return s.toLowerCase()==='pass' ? -1 : (n-Number(s.substring(1)))*n+cols.indexOf(s[0])
+export function point(s:string,n:number,h:number=n):number {
+  return s.toLowerCase()==='pass' ? -1 : (h-Number(s.substring(1)))*n+cols.indexOf(s[0])
 }
 const chineseColumns:string[]=['一','二','三','四','五','六','七','八','九','十','十一','十二','十三','十四','十五','十六','十七','十八','十九']
 export function columnName(i:number,style:number):string {
@@ -28,9 +29,9 @@ export function columnName(i:number,style:number):string {
   if(style===2) return chineseColumns[i]
   return cols.charAt(i)
 }
-export function label(p:number,n:number,style:number=0):string {
+export function label(p:number,n:number,style:number=0,h:number=n):string {
   if(p<0) return '停着'
-  return columnName(p%n,style)+(style===0?'':'·')+(n-Math.floor(p/n))
+  return columnName(p%n,style)+(style===0?'':'·')+(h-Math.floor(p/n))
 }
 export class Position {
   children:number[]=[]
@@ -73,10 +74,29 @@ export class Game {
   result=''
   n:number
   komi:number
-  constructor(n:number=19,komi:number=7.5){
+  h:number
+  view:string[]=[]
+  cropped=false
+  bounds():number[]{
+    if(!this.cropped) return [0,0,this.n-1,this.h-1]
+    let left=this.n,top=this.h,right=0,bottom=0
+    for(const s of this.view){
+      for(const pos of s.split(':')){
+        const v=coord(pos,this.n,this.h)
+        left=Math.min(left,v%this.n)
+        right=Math.max(right,v%this.n)
+        top=Math.min(top,Math.floor(v/this.n))
+        bottom=Math.max(bottom,Math.floor(v/this.n))
+      }
+    }
+    return [left,top,right,bottom]
+  }
+  sizeText():string {return this.n===this.h?String(this.n):this.n+'×'+this.h}
+  constructor(n:number=19,komi:number=7.5,h:number=n){
+    this.h=h
     this.n=n
     this.komi=komi
-    this.nodes.push(new Position(new Array<number>(n*n).fill(0)))
+    this.nodes.push(new Position(new Array<number>(n*h).fill(0)))
   }
   recorded():Position|undefined {
     return this.nodes[this.cur().children[0]]
@@ -133,7 +153,8 @@ export class Game {
   sgf():string {
     const xy=(p:number):string=>p<0?'':sg.charAt(p%this.n)+sg.charAt(Math.floor(p/this.n))
     const esc=(s:string):string=>s.replace(/\\/g,'\\\\').replace(/\]/g,'\\]')
-    let out='(;GM[1]FF[4]CA[UTF-8]AP[HMGO]RU[Chinese]SZ['+this.n+']KM['+this.komi+']PB['+esc(this.black)+']PW['+esc(this.white)+']PL['+(this.nodes[0].turn===1?'B':'W')+']'
+    let out='(;GM[1]FF[4]CA[UTF-8]AP[HMGO]RU[Chinese]SZ['+this.n+(this.h===this.n?'':':'+this.h)+']KM['+this.komi+']PB['+esc(this.black)+']PW['+esc(this.white)+']PL['+(this.nodes[0].turn===1?'B':'W')+']'
+    if(this.view.length) out+='VW['+this.view.join('][')+']'
     if(this.result) out+='RE['+esc(this.result)+']'
     for(let c=1;c<=2;c++){
       const ss=this.setup.filter((s:Move)=>s.c===c)
@@ -153,10 +174,10 @@ export class Game {
     return out+')'
   }
 }
-function coord(s:string,n:number):number {
+function coord(s:string,n:number,h:number=n):number {
   if(s==='' || s==='tt') return -1
   const x=sg.indexOf(s[0]),y=sg.indexOf(s[1])
-  if(s.length!==2 || x<0 || y<0 || x>=n || y>=n) throw Error('棋谱坐标无效')
+  if(s.length!==2 || x<0 || y<0 || x>=n || y>=h) throw Error('棋谱坐标无效')
   return y*n+x
 }
 export function parseSGF(text:string):Game {
@@ -197,31 +218,54 @@ export function parseSGF(text:string):Game {
     }
     const value=(k:string,d:string):string=>props.get(k)?.[0]??d
     if(first){
-      const n=Number(value('SZ','19'))
+      const dims=value('SZ','19').split(':')
+      const n=Number(dims[0]),h=Number(dims[1]??dims[0])
       let km=Number(value('KM','7.5'))
       // Fox stores Chinese komi in hundredths of a stone.
       if(km===375 && value('RU','Chinese').toLowerCase()==='chinese') km=7.5
-      if([9,13,19].indexOf(n)<0) throw Error('仅支持 9、13、19 路')
+      if(dims.length>2||![n,h].every((v:number)=>Number.isInteger(v)&&v>=2&&v<=19)) throw Error('棋盘宽高须为 2 至 19 路')
       if(!Number.isFinite(km)||Math.abs(km)>100||!Number.isInteger(2*km)) throw Error('贴目无效')
-      g=new Game(n,km)
+      g=new Game(n,km,h)
       g.black=value('PB','黑棋')||'黑棋'
       g.white=value('PW','白棋')||'白棋'
       g.result=value('RE','')
-      for(const k of ['AB','AW']){
-        for(const s of props.get(k)??new Array<string>()){
-          const p=coord(s,n),c=k==='AB'?1:2
-          if(p<0 || g.cur().board[p]) throw Error('初始摆子无效')
-          g.setup.push({p:p,c:c})
-          g.cur().board[p]=c
+      g.cur().turn=Number(value('HA','0'))>1?2:1
+      first=false
+    }
+    if(props.has('AB')||props.has('AW')||props.has('AE')||props.has('VW')||props.has('PL')){
+      if(g.nodes.length>1 && (props.has('AB')||props.has('AW')||props.has('AE'))) throw Error('暂不支持中途摆子')
+      if(g.nodes.length===1 && props.has('PL')) g.cur().turn=value('PL','B')==='W'?2:1
+      for(const k of ['AE','AB','AW','VW']){
+        const values=props.get(k)??new Array<string>()
+        for(const s of values){
+          if(!s && k==='VW') continue
+          const ends=s.split(':')
+          const a=coord(ends[0],g.n,g.h),b=coord(ends[1]??ends[0],g.n,g.h)
+          if(ends.length>2||a<0||b<0||a%g.n>b%g.n||a>b) throw Error('局部范围无效')
+          if(k==='VW') continue
+          const c=k==='AE'?0:k==='AB'?1:2
+          for(let y=Math.floor(a/g.n);y<=Math.floor(b/g.n);y++){
+            for(let x=a%g.n;x<=b%g.n;x++){
+              const pos=y*g.n+x
+              if(c && g.cur().board[pos] && g.cur().board[pos]!==c) throw Error('初始摆子冲突')
+              g.cur().board[pos]=c
+            }
+          }
         }
       }
-      g.cur().turn=value('PL',Number(value('HA','0'))>1?'W':'B')==='W'?2:1
-      first=false
-    } else if(props.has('AB')||props.has('AW')||props.has('AE')) throw Error('暂不支持中途摆子')
+      if(g.nodes.length===1){
+        g.setup=[]
+        g.cur().board.forEach((c:number,pos:number)=>{if(c) g.setup.push({p:pos,c:c})})
+        if(props.has('VW')){
+          g.view=(props.get('VW')??new Array<string>()).filter((v:string)=>v.length>0)
+          g.cropped=g.view.length>0
+        }
+      }
+    }
     if(props.has('B')||props.has('W')){
       const c=props.has('B')?1:2
       if(g.nodes.length>=5000) throw Error('棋谱节点过多')
-      if(!g.play(coord(value(c===1?'B':'W',''),g.n),c)) throw Error('非法着手，手数 '+(g.cur().depth+1))
+      if(!g.play(coord(value(c===1?'B':'W',''),g.n,g.h),c)) throw Error('非法着手，手数 '+(g.cur().depth+1))
     }
     if(props.has('C')) g.cur().comment=value('C','')
   }
@@ -285,18 +329,18 @@ export interface RatedMove {
   loss:number
   points:number
 }
-export function evaluation(report:Report,n:number,turn:number):Info {
+export function evaluation(report:Report,n:number,turn:number,h:number=n):Info {
   const root=report.rootInfo
   const first=report.moveInfos[0]
   const second=report.moveInfos[1]
   const result:Info={winrate:root.winrate,visits:root.visits,scoreLead:root.scoreLead}
-  if(first) result.best=point(first.move,n)
+  if(first) result.best=point(first.move,n,h)
   if(first && second && second.visits>=2 && first.visits>=2){
     result.gap=(first.winrate-second.winrate)*(turn===1?100:-100)
   }
   return result
 }
-export function rate(before:Info,after:Info,c:number,p:number,depth:number,n:number):RatedMove {
+export function rate(before:Info,after:Info,c:number,p:number,depth:number,n:number,h:number=n):RatedMove {
   const sign=c===1?1:-1
   const loss=Math.round((before.winrate-after.winrate)*sign*10000)/100
   const points=Math.round((before.scoreLead-after.scoreLead)*sign*100)/100
@@ -306,7 +350,7 @@ export function rate(before:Info,after:Info,c:number,p:number,depth:number,n:num
   else if(loss<=1.5 && points<=0.75){
     grade=before.best===p && (before.gap??0)>=5 ? 0 : 1
   }
-  return {depth:depth,color:c,grade:grade,name:label(p,n),loss:loss,points:points}
+  return {depth:depth,color:c,grade:grade,name:label(p,n,0,h),loss:loss,points:points}
 }
 export class Review {
   moves:RatedMove[]=[]
@@ -320,7 +364,7 @@ export class Review {
       if(node.p<0) continue
       const a=g.nodes[node.parent].stats,b=node.stats
       if(!a || !b || a.visits<8 || b.visits<8){this.pending++;continue}
-      const item=rate(a,b,node.c,node.p,node.depth,g.n)
+      const item=rate(a,b,node.c,node.p,node.depth,g.n,g.h)
       this.moves.push(item)
       this.counts[0][item.grade]++
       this.counts[node.c][item.grade]++
@@ -334,5 +378,23 @@ export class Review {
   }
   select(side:number,grade:number):RatedMove[] {
     return this.moves.filter((m:RatedMove)=>m.grade===grade && (side===0||m.color===side))
+  }
+}
+
+export class GridLayout {
+  d:number
+  x:number
+  y:number
+  limits:number[]
+  constructor(g:Game,w:number){
+    this.limits=g.bounds()
+    const l=this.limits,dx=l[2]-l[0],dy=l[3]-l[1]
+    this.d=w/(Math.max(dx,dy)+2.6)
+    this.x=(w-dx*this.d)/2-l[0]*this.d
+    this.y=(w-dy*this.d)/2-l[1]*this.d
+  }
+  contains(a:number,b:number):boolean {
+    const l=this.limits
+    return a>=l[0]&&a<=l[2]&&b>=l[1]&&b<=l[3]
   }
 }

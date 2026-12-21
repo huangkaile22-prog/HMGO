@@ -1,3 +1,4 @@
+import { Scan } from './Scan'
 import { readRecord } from './RecordFile'
 import { StoneSound } from './StoneSound'
 import { uiMaterial } from '@kit.ArkUI'
@@ -6,8 +7,8 @@ import { skins, Skin, Texture, loadSkin, cover } from './Skin'
 import { fileIo as fs, picker } from '@kit.CoreFileKit'
 import { common, ConfigurationConstant } from '@kit.AbilityKit'
 import engine from 'libentry.so'
-import { Review, grades, RatedMove, evaluation, Game, Session, snapshot, restore, Position, Choice, Report, Query, Info, parseSGF, label, point } from './Game'
-import { Options, marker, lettering, candidateRate } from './Options'
+import { GridLayout, Review, grades, RatedMove, evaluation, Game, Session, snapshot, restore, Position, Choice, Report, Query, Info, parseSGF, label, point } from './Game'
+import { Options, swatch, buttonColor, marker, lettering, candidateRate } from './Options'
 import { paint, chart } from './Paint'
 
 const palette:string[]=['#A3445C','#98501E','#4E52A4','#305EA2','#353343']
@@ -72,10 +73,10 @@ struct ChoiceRow {
       Row(){
         Text(this.title).fontSize(14).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium)
         Blank()
-        Text(this.labels[this.values.indexOf(this.selected)]??String(this.selected)).fontSize(13).fontColor($r('app.color.muted'))
+        Text(this.selected<0?'自定义':this.labels[this.values.indexOf(this.selected)]??String(this.selected)).fontSize(13).fontColor($r('app.color.muted'))
       }.width('100%')
       Stack({alignContent:Alignment.Start}){
-        Row().height(38).width((100/this.values.length)+'%').borderRadius(19)
+        Row().opacity(this.selected<0?0:1).height(38).width((100/this.values.length)+'%').borderRadius(19)
           .backgroundColor(this.accent).attributeModifier(this.surface).border({width:1,color:$r('app.color.edge')})
           .translate({x:(100*this.values.indexOf(this.selected))+'%'})
           .animation({duration:180,curve:Curve.EaseOut})
@@ -99,7 +100,7 @@ struct ChoiceRow {
 struct PreferenceSwitch {
   title:string=''
   @Prop enabledValue:boolean
-  @Prop tint:Resource
+  @Prop tint:ResourceColor
   updateValue:(v:boolean)=>void=()=>{}
   build(){
     Row(){
@@ -130,6 +131,7 @@ struct Index {
   @State node:Position=this.g.cur()
   @State total:number=0
   @State title:string='黑棋  ·  白棋'
+  @State localView:boolean=false
   @State boardSize:number=19
   @State komi:number=7.5
   @State data:Report|undefined=undefined
@@ -145,13 +147,14 @@ struct Index {
   @State settings:boolean=false
   @State about:boolean=false
   @State needsPrivacy:boolean=true
+  @StorageLink('darkHM') darkHM:boolean=false
   @State accent:string=palette[0]
   private glass=new LightSurface()
   private touchGlass=new LightSurface(true)
   @State actual:string=''
   @State actualPoint:number=-2
   @State actualSide:number=0
-  private policyVersion:string='2026-12-17'
+  private policyVersion:string='1.1-photo'
   private publisher:string='黄开乐'
   @State model:number=0
   @State visits:number=128
@@ -166,7 +169,9 @@ struct Index {
   private installing=false
   private nativeGlass=false
   private gameExists=false
+  @State wide:boolean=false
   @State home:boolean=true
+  @State scanning:boolean=false
   @State creating:boolean=false
   @State theme:number=0
   @State newSize:number=19
@@ -178,7 +183,7 @@ struct Index {
   private recordList:ListScroller=new ListScroller()
   private entryInfo(file:string,g:Game,pinned:boolean):SavedGame {
     return {file:file,name:g.black+'  ·  '+g.white,updated:Date.now(),pinned:pinned,
-      detail:g.n+' 路    第 '+g.cur().depth+' / '+(g.line().length-1)+' 手'}
+      detail:g.sizeText()+' 路    第 '+g.cur().depth+' / '+(g.line().length-1)+' 手'}
   }
   private readEntry(file:string):Archive {
     const raw=fs.readTextSync(this.ctx.filesDir+'/'+file)
@@ -250,6 +255,7 @@ struct Index {
     } catch(e) { this.toast('棋具载入失败') }
   }
   enter():void {
+    this.scanning=false
     this.creating=false
     this.home=false
     this.heroReady=false
@@ -274,6 +280,7 @@ struct Index {
   }
   onBackPress():boolean {
     if(this.about){this.about=false;return true}
+    if(this.scanning){this.scanning=false;return true}
     if(this.creating){this.creating=false;return true}
     if(this.settings && this.section){this.section=0;return true}
     if(this.settings){this.finishSettings();return true}
@@ -374,7 +381,7 @@ struct Index {
     this.status='已暂停'
   }
   request(id:number):void {
-    const q:Query={path:this.files[this.model],size:this.g.n,turn:this.g.nodes[id].turn,
+    const q:Query={path:this.files[this.model],size:this.g.n,height:this.g.h,turn:this.g.nodes[id].turn,
       setup:this.g.setup,moves:this.g.moves(id),limit:this.batch?this.opts.reviewVisits:this.visits,komi:this.g.komi}
     this.task=id
     engine.submit(JSON.stringify(q))
@@ -416,7 +423,7 @@ struct Index {
     const pos=this.g.nodes[this.task]
     r.moveInfos.sort((a:Choice,b:Choice)=>a.order-b.order)
     if(!pos.stats || pos.stats.visits<=r.rootInfo.visits){
-      pos.stats=evaluation(r,this.g.n,pos.turn)
+      pos.stats=evaluation(r,this.g.n,pos.turn,this.g.h)
     }
     if(this.task===this.g.at){
       this.data=r
@@ -441,7 +448,7 @@ struct Index {
       const prev=this.g.nodes[p.parent]?.stats
       if(!prev || !p.stats) continue
       const loss=(prev.winrate-p.stats.winrate)*(p.c===1?1:-1)
-      if(loss>=this.opts.lossThreshold/100) out.push({depth:p.depth,loss:loss,color:p.c===1?'黑':'白',name:label(p.p,this.g.n,this.opts.coordinateStyle)})
+      if(loss>=this.opts.lossThreshold/100) out.push({depth:p.depth,loss:loss,color:p.c===1?'黑':'白',name:label(p.p,this.g.n,this.opts.coordinateStyle,this.g.h)})
     }
     this.drops=out.sort((a:Drop,b:Drop)=>b.loss-a.loss).slice(0,8)
     if(this.chartReady) chart(this.graph,this.g,this.opts.lossThreshold)
@@ -452,6 +459,7 @@ struct Index {
   refresh():void {
     this.node=this.g.cur()
     this.boardSize=this.g.n
+    this.localView=this.g.cropped
     this.komi=this.g.komi
     this.title=this.g.black+'   ·   '+this.g.white+'   '+this.g.result
     this.total=this.g.line().length-1
@@ -464,8 +472,8 @@ struct Index {
     const recorded=this.g.recorded()
     this.actualPoint=recorded?recorded.p:-2
     this.actualSide=recorded?recorded.c:0
-    this.actual=recorded?label(recorded.p,this.boardSize,this.opts.coordinateStyle):''
-    this.branches=this.node.children.map((id:number)=>label(this.g.nodes[id].p,this.boardSize,this.opts.coordinateStyle))
+    this.actual=recorded?label(recorded.p,this.boardSize,this.opts.coordinateStyle,this.g.h):''
+    this.branches=this.node.children.map((id:number)=>label(this.g.nodes[id].p,this.boardSize,this.opts.coordinateStyle,this.g.h))
     this.updateGraph()
     this.draw()
     this.start()
@@ -486,9 +494,9 @@ struct Index {
   }
   tap(x:number,y:number):void {
     if(this.pv.length){this.preview(-1);return}
-    const d=this.board.width/(this.boardSize+1.6)
-    const a=Math.round(x/d-1.3),b=Math.round(y/d-1.3)
-    if(a>=0 && b>=0 && a<this.boardSize && b<this.boardSize) this.play(b*this.boardSize+a)
+    const grid=new GridLayout(this.g,this.board.width)
+    const a=Math.round((x-grid.x)/grid.d),b=Math.round((y-grid.y)/grid.d)
+    if(grid.contains(a,b)) this.play(b*this.boardSize+a)
   }
   preview(i:number):void {
     this.variation=i===this.variation?-1:i
@@ -496,7 +504,7 @@ struct Index {
     this.draw()
   }
   replace(g:Game,imported:boolean=false):void {
-    const summary=g.n+' 路 · 共 '+(g.line().length-1)+' 手'
+    const summary=g.sizeText()+' 路 · 共 '+(g.line().length-1)+' 手'
     clearTimeout(this.saveTimer)
     if(!this.save()) return
     let time=Date.now()
@@ -566,7 +574,10 @@ struct Index {
     const inks:Resource[]=[$r('app.color.grade0'),$r('app.color.grade1'),$r('app.color.grade2'),$r('app.color.grade3'),$r('app.color.grade4')]
     return inks[k]
   }
-  tintInk():Resource {
+  tintInk():ResourceColor {
+    if(this.opts.custom){
+      return this.darkHM ? swatch(this.opts.hue,Math.min(45,this.opts.saturation),Math.max(88,this.opts.brightness)):this.accent
+    }
     const ink:Resource[]=[$r('app.color.accent0'),$r('app.color.accent1'),$r('app.color.accent2'),$r('app.color.accent3'),$r('app.color.accent4')]
     return ink[this.opts.tint]
   }
@@ -583,8 +594,10 @@ struct Index {
       if(obj.coordinateStyle!==1 && obj.coordinateStyle!==2) obj.coordinateStyle=0
       if(obj.sound===undefined) obj.sound=true
       if(!palette[obj.tint]) obj.tint=0
-      if(obj.showActual===undefined) obj.showActual=true
-      this.accent=palette[obj.tint]
+      obj.showActual=true
+      obj.lastMove=true
+      if(obj.hue===undefined){obj.custom=false;obj.hue=348;obj.saturation=65;obj.brightness=65}
+      this.accent=obj.custom?buttonColor(obj.hue,obj.saturation,obj.brightness):palette[obj.tint]
       this.opts=obj
       this.applyMode(obj.appearance===1||obj.appearance===2?obj.appearance:0)
       this.model=obj.model
@@ -606,9 +619,46 @@ struct Index {
       fs.renameSync(path+'.tmp',path)
     } catch(e){this.toast('设置保存失败')}
   }
+  @State advanced:boolean=false
+  private colors=new CanvasRenderingContext2D(new RenderingContextSettings(true))
+  drawColors():void {
+    const c=this.colors
+    if(c.width<=0 || c.height<=0) return
+    for(let a=0;a<90;a++){
+      for(let b=0;b<20;b++){
+        c.fillStyle=swatch(a*4,100-b*5,this.opts.brightness)
+        c.fillRect(a*c.width/90,b*c.height/20,c.width/90+1,c.height/20+1)
+      }
+    }
+    if(this.opts.custom){
+      c.beginPath()
+      c.arc(this.opts.hue*c.width/360,(1-this.opts.saturation/100)*c.height,7,0,Math.PI*2)
+      c.lineWidth=3
+      c.strokeStyle='#222222'
+      c.stroke()
+      c.lineWidth=2
+      c.strokeStyle='#FFFFFF'
+      c.stroke()
+    }
+  }
+  selectedColor():string {
+    return this.opts.custom?swatch(this.opts.hue,this.opts.saturation,this.opts.brightness):this.accent
+  }
+  customColor():void {
+    this.opts.custom=true
+    this.accent=buttonColor(this.opts.hue,this.opts.saturation,this.opts.brightness)
+    this.drawColors()
+  }
+  preset():number {
+    if(this.model===0 && this.visits===32 && this.opts.reviewVisits===8) return 0
+    if(this.model===0 && this.visits===128 && this.opts.reviewVisits===16) return 1
+    if(this.model===1 && this.visits===512 && this.opts.reviewVisits===64) return 2
+    return -1
+  }
   @State section:number=0
   openSettings():void {
     this.section=0
+    this.advanced=false
     this.oldModel=this.model
     this.oldVisits=this.visits
     this.oldKomi=this.komi
@@ -620,8 +670,8 @@ struct Index {
   }
   finishSettings():void {
     this.settings=false
-    this.actual=this.actualPoint===-2?'':label(this.actualPoint,this.boardSize,this.opts.coordinateStyle)
-    this.branches=this.node.children.map((id:number)=>label(this.g.nodes[id].p,this.boardSize,this.opts.coordinateStyle))
+    this.actual=this.actualPoint===-2?'':label(this.actualPoint,this.boardSize,this.opts.coordinateStyle,this.g.h)
+    this.branches=this.node.children.map((id:number)=>label(this.g.nodes[id].p,this.boardSize,this.opts.coordinateStyle,this.g.h))
     this.storeOptions()
     this.pv=[]
     this.variation=-1
@@ -647,7 +697,7 @@ struct Index {
       Blank()
       Text(detail).fontSize(13).fontColor($r('app.color.muted')).maxLines(1)
       Text('›').fontSize(22).fontColor(this.tintInk())
-    }.width('100%').height(54).onClick(()=>{this.section=page})
+    }.width('100%').height(54).onClick(()=>{if(page===4){this.about=true}else{this.section=page}})
   }
   @Builder
   heading(name:string){
@@ -661,9 +711,8 @@ struct Index {
           this.chip('‹ 返回',false,()=>{this.section=0})
           Blank()
         }
-        Text(['设置','外观与棋具','候选点','本地分析'][this.section]).fontColor(this.tintInk()).fontSize(25).fontWeight(FontWeight.Bold)
+        Text(['设置','外观','声音','分析'][this.section]).fontColor(this.tintInk()).fontSize(25).fontWeight(FontWeight.Bold)
         Blank()
-        if(this.section===0){this.chip('关于',false,()=>{this.about=true})}
         Blank().width(8)
         this.chip('完成',true,()=>this.finishSettings())
       }.width('100%').height(68).padding({left:21,right:18}).attributeModifier(this.glass)
@@ -671,27 +720,44 @@ struct Index {
         Column({space:14}){
           if(this.section===0){
           Column(){
-            this.settingsLink('外观与棋具',tones[this.opts.tint]+' · '+skins[this.theme].name,1)
+            this.settingsLink('外观',(this.opts.custom?'自选':tones[this.opts.tint])+' · '+skins[this.theme].name,1)
             Divider().color($r('app.color.inset'))
-            this.settingsLink('候选点','最多 '+this.opts.count+' 个',2)
+            this.settingsLink('分析',['最低','普通','深度'][this.preset()]??'自定义',3)
             Divider().color($r('app.color.inset'))
-            this.settingsLink('本地分析',this.model===0?'快速 B6':'深入 B10',3)
+            this.settingsLink('声音',this.opts.sound?'已开启':'已关闭',2)
+            Divider().color($r('app.color.inset'))
+            this.settingsLink('关于','HMGO 1.1',4)
           }.padding({left:17,right:17,top:4,bottom:4}).backgroundColor($r('app.color.card')).borderRadius(24).attributeModifier(this.glass)
-          Column(){
-            this.heading('棋盘与声音')
-            PreferenceSwitch({title:'落子声音',enabledValue:this.opts.sound,tint:this.tintInk(),updateValue:(v:boolean)=>{this.opts.sound=v;this.storeOptions();if(v)this.sound.play(false)}})
-            PreferenceSwitch({title:'棋盘坐标',enabledValue:this.opts.coordinates,tint:this.tintInk(),updateValue:(v:boolean)=>{this.opts.coordinates=v;this.storeOptions()}})
-            if(this.opts.coordinates){
-              ChoiceRow({accent:this.accent,title:'坐标格式',values:[0,1,2],labels:['字母＋数字','数字＋数字','汉字＋数字'],selected:this.opts.coordinateStyle,choose:(v:number)=>{this.opts.coordinateStyle=v;this.storeOptions()}})
-            }
-            PreferenceSwitch({title:'标记最后一手',enabledValue:this.opts.lastMove,tint:this.tintInk(),updateValue:(v:boolean)=>{this.opts.lastMove=v;this.storeOptions()}})
-            PreferenceSwitch({title:'标出实战下一手',enabledValue:this.opts.showActual,tint:this.tintInk(),updateValue:(v:boolean)=>{this.opts.showActual=v;this.storeOptions()}})
-          }.padding(17).backgroundColor($r('app.color.card')).borderRadius(26).attributeModifier(this.glass)
           } else if(this.section===1){
           Column({space:12}){
             this.heading('外观')
             ChoiceRow({accent:this.accent,title:'显示模式',values:[0,1,2],labels:['跟随系统','亮色','暗色'],selected:this.opts.appearance,choose:(v:number)=>{this.applyMode(v)}})
-            ChoiceRow({accent:this.accent,title:'主题色',values:[0,1,2,3,4],labels:tones,selected:this.opts.tint,choose:(v:number)=>{this.opts.tint=v;this.accent=palette[v]}})
+            ChoiceRow({accent:this.accent,title:'主题色',values:[0,1,2,3,4],labels:tones,selected:this.opts.custom?-1:this.opts.tint,choose:(v:number)=>{this.opts.tint=v;this.opts.custom=false;this.accent=palette[v];this.drawColors()}})
+            Row(){
+              Text('自选颜色').fontColor($r('app.color.ink'))
+              Blank()
+              Circle().width(18).height(18).fill(this.selectedColor())
+              Text(this.selectedColor()).margin({left:8}).fontColor($r('app.color.muted')).fontSize(13)
+            }.width('100%')
+            Canvas(this.colors).width('100%').height(126).borderRadius(14).clip(true)
+              .onReady(()=>this.drawColors()).onSizeChange(()=>this.drawColors())
+              .onTouch((e:TouchEvent)=>{
+                if(!e.touches.length || e.type===TouchType.Up) return
+                this.opts.hue=Math.min(359,Math.max(0,Math.round(360*e.touches[0].x/this.colors.width)))
+                this.opts.saturation=Math.min(100,Math.max(0,Math.round(100-100*e.touches[0].y/this.colors.height)))
+                this.customColor()
+                e.stopPropagation()
+              })
+            Row(){
+              Text('明度').fontSize(14).fontColor($r('app.color.ink'))
+              Slider({min:20,max:100,value:this.opts.brightness}).layoutWeight(1).selectedColor(this.accent)
+                .onChange((v:number)=>{this.opts.brightness=v;this.customColor()})
+            }.width('100%')
+            PreferenceSwitch({title:'棋盘坐标',enabledValue:this.opts.coordinates,tint:this.tintInk(),updateValue:(v:boolean)=>{this.opts.coordinates=v;this.storeOptions()}})
+            if(this.opts.coordinates){
+              ChoiceRow({accent:this.accent,title:'坐标格式',values:[0,1,2],labels:['字母＋数字','数字＋数字','汉字＋数字'],selected:this.opts.coordinateStyle,choose:(v:number)=>{this.opts.coordinateStyle=v;this.storeOptions()}})
+            }
+
             Row(){
               Text('棋具').fontColor(this.tintInk()).fontSize(16).fontWeight(FontWeight.Bold)
               Blank()
@@ -701,14 +767,34 @@ struct Index {
           }.padding(17).backgroundColor($r('app.color.card')).borderRadius(26).attributeModifier(this.glass)
           } else if(this.section===2){
           Column({space:12}){
+            this.heading('声音')
+            PreferenceSwitch({title:'落子声音',enabledValue:this.opts.sound,tint:this.tintInk(),updateValue:(v:boolean)=>{this.opts.sound=v;this.storeOptions();if(v)this.sound.play(false)}})
+          }.padding(17).backgroundColor($r('app.color.card')).borderRadius(26).attributeModifier(this.glass)
+          } else if(this.section===3){
+          Column({space:12}){
+            this.heading('分析强度')
+            ChoiceRow({accent:this.accent,title:'算力预设',values:[0,1,2],labels:['最低','普通','深度'],selected:this.preset(),choose:(v:number)=>{
+              this.model=v===2?1:0
+              this.visits=[32,128,512][v]
+              this.opts.reviewVisits=[8,16,64][v]
+            }})
+            Text(['减少耗电，适合快速浏览。','兼顾速度与精度，适合日常复盘。','使用更大模型，耗时和耗电较高。'][this.preset()]??'正在使用自定义参数。').fontColor($r('app.color.muted')).fontSize(13).width('100%')
+            Text('更换模型会清除当前棋谱的旧评估。').fontColor($r('app.color.muted')).fontSize(12).width('100%')
+          }.padding(17).backgroundColor($r('app.color.card')).borderRadius(26).attributeModifier(this.glass)
+          Column({space:12}){
             this.heading('候选点')
             ChoiceRow({accent:this.accent,title:'最多显示',values:[1,3,5,8],selected:this.opts.count,choose:(v:number)=>{this.opts.count=v}})
             ChoiceRow({accent:this.accent,title:'胜率视角',values:[0,1],labels:['黑方','行棋方'],selected:this.opts.perspective,choose:(v:number)=>{this.opts.perspective=v}})
             ChoiceRow({accent:this.accent,title:'变化手数',values:[4,8,12,16],selected:this.opts.previewLength,choose:(v:number)=>{this.opts.previewLength=v}})
           }.padding(17).backgroundColor($r('app.color.card')).borderRadius(26).attributeModifier(this.glass)
-          } else if(this.section===3){
+          if(this.advanced){
+            this.chip('收起专业参数  −',false,()=>{this.advanced=false})
+          } else {
+            this.chip('专业参数  ＋',false,()=>{this.advanced=true})
+          }
+          if(this.advanced){
           Column({space:12}){
-            this.heading('分析参数')
+            this.heading('专业参数')
             ChoiceRow({accent:this.accent,title:'模型',values:[0,1],labels:['快速 B6','深入 B10'],selected:this.model,choose:(v:number)=>{this.model=v}})
             ChoiceRow({accent:this.accent,title:'单局面访问量',values:[32,128,512,2048],selected:this.visits,choose:(v:number)=>{this.visits=v}})
             ChoiceRow({accent:this.accent,title:'全盘每手访问量',values:[8,16,32,64],selected:this.opts.reviewVisits,choose:(v:number)=>{this.opts.reviewVisits=v}})
@@ -725,6 +811,7 @@ struct Index {
             }
             Text('更换模型或调整贴目会清除当前棋谱的旧评估。').fontSize(12).fontColor($r('app.color.muted')).width('100%')
           }.padding(17).backgroundColor($r('app.color.card')).borderRadius(26).attributeModifier(this.glass)
+          }
           }
         }.width('100%').constraintSize({maxWidth:640}).padding({left:14,right:14,bottom:32})
       }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
@@ -904,7 +991,7 @@ struct Index {
       Row(){
         Text(this.title).fontColor($r('app.color.ink')).fontSize(15).fontWeight(FontWeight.Bold).layoutWeight(1)
           .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
-        Text(this.boardSize+' 路  ·  贴 '+this.komi+' 目').fontSize(12).fontColor($r('app.color.muted'))
+        Text(this.g.sizeText()+' 路  ·  贴 '+this.komi+' 目').fontSize(12).fontColor($r('app.color.muted'))
       }.width('100%')
       if(!this.pv.length){
         Row({space:4}){
@@ -912,8 +999,15 @@ struct Index {
           Blank()
         }.width('100%')
       }
+      if(this.g.view.length){
+        if(this.localView){
+          this.chip('查看全盘',false,()=>{this.localView=false;this.g.cropped=false;this.draw()})
+        } else {
+          this.chip('查看局部',false,()=>{this.localView=true;this.g.cropped=true;this.draw()})
+        }
+      }
       Canvas(this.board).width('100%').aspectRatio(1).borderRadius(12).clip(true)
-        .onReady(()=>{this.ready=true;this.draw()})
+        .onReady(()=>{this.ready=true;this.draw()}).onSizeChange(()=>this.draw())
         .onClick((e:ClickEvent)=>this.tap(e.x,e.y))
       Row(){
         Text((this.node.turn===1?'● 黑':'○ 白')+'棋行棋').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
@@ -950,17 +1044,17 @@ struct Index {
       if(this.pv.length){
         Row(){
           Text('变化  '+this.pv.map((v:string)=>this.coord(v)).join('  ')).layoutWeight(1).fontSize(13).fontColor($r('app.color.ink'))
-          this.chip('试下首手',false,()=>this.play(point(this.pv[0],this.boardSize)))
+          this.chip('试下首手',false,()=>this.play(point(this.pv[0],this.boardSize,this.g.h)))
           this.chip('退出',true,()=>this.preview(-1))
         }.width('100%')
       }
     }.width('100%').margin({bottom:14})
   }
   coord(v:string):string {
-    return v==='停着'?v:label(point(v,this.boardSize),this.boardSize,this.opts.coordinateStyle)
+    return v==='停着'?v:label(point(v,this.boardSize,this.g.h),this.boardSize,this.opts.coordinateStyle,this.g.h)
   }
   actualSummary():string {
-    const m=this.data?.moveInfos.find((a:Choice)=>point(a.move,this.boardSize)===this.actualPoint)
+    const m=this.data?.moveInfos.find((a:Choice)=>point(a.move,this.boardSize,this.g.h)===this.actualPoint)
     return '实战  '+this.actual+(m?'    '+pct(candidateRate(m.winrate,this.node.turn,this.opts.perspective))+'    '+lead(m.scoreLead):'    暂无候选估值')
   }
   @Builder
@@ -995,7 +1089,7 @@ struct Index {
             Row(){
               Text(String(i+1)).fontSize(12).fontColor(lettering(i,this.choices.length)).textShadow({radius:2,color:'#10152B'}).backgroundColor(marker(i,this.choices.length))
                 .width(21).height(21).borderRadius(11).textAlign(TextAlign.Center)
-              Text(' '+label(point(m.move,this.boardSize),this.boardSize,this.opts.coordinateStyle)).layoutWeight(1).fontColor($r('app.color.ink')).fontSize(14).fontWeight(FontWeight.Bold)
+              Text(' '+label(point(m.move,this.boardSize,this.g.h),this.boardSize,this.opts.coordinateStyle,this.g.h)).layoutWeight(1).fontColor($r('app.color.ink')).fontSize(14).fontWeight(FontWeight.Bold)
               Text(pct(candidateRate(m.winrate,this.node.turn,this.opts.perspective))).width('24%').fontColor($r('app.color.ink')).fontSize(13)
               Text(lead(m.scoreLead)).width('30%').fontColor($r('app.color.ink')).fontSize(13)
               Text(String(m.visits)).width('16%').fontColor($r('app.color.ink')).fontSize(13).textAlign(TextAlign.End)
@@ -1017,7 +1111,7 @@ struct Index {
           Text('黑方  ·  点击跳转').fontSize(12).fontColor($r('app.color.muted'))
         }.width('100%')
         Canvas(this.graph).height(90).width('100%')
-          .onReady(()=>{this.chartReady=true;this.updateGraph()})
+          .onReady(()=>{this.chartReady=true;this.updateGraph()}).onSizeChange(()=>this.updateGraph())
           .onClick((e:ClickEvent)=>this.locate(Math.round(this.total*(e.x-3)/(this.graph.width-6))))
         Slider({value:this.node.depth,min:0,max:Math.max(1,this.total),step:1})
           .selectedColor(this.tintInk()).blockColor($r('app.color.ink')).enabled(this.total>0)
@@ -1058,7 +1152,7 @@ struct Index {
       Scroll(this.pageScroll){
         Column(){
 
-          GridRow({columns:12,gutter:{x:18,y:0},breakpoints:{value:['740vp'],reference:BreakpointsReference.ComponentSize}}){
+          GridRow({columns:12,gutter:{x:18,y:0},breakpoints:{value:['680vp'],reference:BreakpointsReference.ComponentSize}}){
             GridCol({span:{xs:12,sm:7,md:7,lg:7,xl:7,xxl:7}}){this.boardPanel()}
             GridCol({span:{xs:12,sm:5,md:5,lg:5,xl:5,xxl:5}}){this.analysisPanel()}
           }
@@ -1071,7 +1165,11 @@ struct Index {
 
   @Builder
   actionLabel(opening:boolean){
-    Image(opening?$r('app.media.folder'):$r('app.media.plus')).fillColor($r('app.color.ink')).width(22).height(22)
+    if(opening){
+      Image($r('app.media.folder')).fillColor($r('app.color.ink')).width(22).height(22)
+    } else {
+      Text('＋').fontSize(24).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
+    }
     Text(opening?'打开棋谱':'新建棋谱').fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
   }
   @Builder
@@ -1141,7 +1239,7 @@ struct Index {
           Blank()
           this.chip('设置',false,()=>this.openSettings())
         }.width('100%').height(92)
-        Canvas(this.hero).width('100%').aspectRatio(1.48).borderRadius(28).clip(true)
+        Canvas(this.hero).width('100%').aspectRatio(this.wide?2.45:1.48).onSizeChange(()=>{if(this.heroReady && this.texture) cover(this.hero,this.texture)}).borderRadius(28).clip(true)
           .backgroundColor('#D2B686').onReady(()=>{
             this.heroReady=true
             if(this.texture) cover(this.hero,this.texture)
@@ -1150,6 +1248,9 @@ struct Index {
           this.homeButton(true)
           this.homeButton(false)
         }.width('100%').margin({top:16})
+        Button('拍照数子').width('100%').height(48).fontSize(16).fontWeight(FontWeight.Medium)
+          .backgroundColor($r('app.color.card')).fontColor($r('app.color.ink')).attributeModifier(this.touchGlass)
+          .margin({top:12}).onClick(()=>{this.heroReady=false;this.scanning=true})
         if(!this.records.length){
           Row({space:10}){
             ForEach([9,13,19],(n:number)=>{
@@ -1238,7 +1339,7 @@ struct Index {
           Image($r('app.media.app_icon')).width(58).height(58).borderRadius(15)
           Text('欢迎使用 HMGO').fontSize(24).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
           Text('隐私政策提示').fontSize(18).fontWeight(FontWeight.Medium).fontColor(this.tintInk())
-          Text('请在使用前阅读隐私政策。HMGO 无需登录，棋谱和 AI 分析均在本机处理，不会上传。你选择导入的 SGF 可能包含棋手姓名与注释。')
+          Text('请在使用前阅读隐私政策。无需登录。棋谱、主动拍摄或选择的照片与 AI 分析均在本机处理，不会上传。HMGO 不保存原图。导入的 SGF 可能包含棋手姓名与注释。')
             .fontSize(16).lineHeight(25).fontColor($r('app.color.ink'))
           Text('同意后会在本机保存对局与设置，便于下次继续。如不同意，应用将退出。')
             .fontSize(15).lineHeight(24).fontColor($r('app.color.ink'))
@@ -1264,7 +1365,7 @@ struct Index {
         Row({space:14}){
           Image($r('app.media.app_icon')).width(62).height(62).borderRadius(15)
           Column({space:6}){
-            Text('HMGO   1.0').fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).fontSize(20)
+            Text('HMGO   1.1').fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).fontSize(20)
             Text('开发者　'+this.publisher).fontColor(this.tintInk()).fontSize(15)
           }.alignItems(HorizontalAlign.Start)
         }.width('100%')
@@ -1272,8 +1373,10 @@ struct Index {
         Divider().color('#24282220')
         Text('隐私政策').fontWeight(FontWeight.Bold).fontSize(22).fontColor($r('app.color.ink'))
         this.privacySection('棋谱读取与分析','无需注册或登录。仅在你选择文件后读取导入的 SGF，文件可能包含姓名和对局信息。棋谱与分析结果在本机处理，应用不联网、不上传这些数据。')
+        this.privacySection('拍照数子','仅在你主动拍摄或选取照片时通过系统相机或相册获取所选图片，在本机内存中识别。HMGO 不上传或保存原图，进入复盘后保存棋子位置和行棋方。系统相机可能将照片保存到相册。')
         this.privacySection('保存、导出与删除','对局和偏好设置保存在应用本地。你可以在系统设置中清除应用数据。导出的棋谱由你选择保存位置，需在文件管理器中单独删除。')
         this.privacySection('处理范围与期限','本政策自 2026 年 12 月 17 日生效，适用于鸿蒙应用 HMGO。应用不接入广告或行为追踪服务，不需要通讯录、定位、相机或麦克风权限。每次新建或导入的棋谱会单独保存，可在首页左滑删除，偏好保留至修改、清除数据或卸载。清除前请先导出需要的棋谱。')
+        this.privacySection('棋子识别模型','使用 KifuCam 的 nn_bew 模型（MIT），Copyright © 2018 Andreas Hauenstein。原许可随应用收录于 KifuCam-LICENSE.txt。')
         this.privacySection('未成年人','请与监护人一起阅读本政策。不满十四周岁请在监护人同意和指导下使用，建议用黑棋和白棋代替真实姓名。')
         this.privacySection('政策更新与反馈','处理方式改变时会更新本政策，并在需要时另行告知并征得同意。隐私问题可通过应用市场的开发者联系方式反馈。一般问题也可通过 GitHub 项目 huangkaile22-prog/HMGO 的 Issues 反馈，请勿公开私人信息或棋谱。')
         if(this.needsPrivacy){
@@ -1292,10 +1395,12 @@ struct Index {
       else if(this.needsPrivacy){ this.privacyPrompt() }
       else if(this.settings){ this.controls() }
       else if(this.home){
-        if(this.creating){ this.createPage() }
+        if(this.scanning){ Scan({accent:this.accent,close:()=>{this.scanning=false},review:(g:Game)=>{this.replace(g)}}) }
+        else if(this.creating){ this.createPage() }
         else { this.landing() }
       } else { this.workspace() }
     }.width('100%').height('100%').backgroundColor($r('app.color.background'))
+      .onSizeChange((_,size)=>{this.wide=Number(size.width)>=600 || Number(size.width)>Number(size.height)})
       .padding({top:this.insetTop+'px',bottom:this.insetBottom+'px',left:this.insetLeft+'px',right:this.insetRight+'px'})
   }
 }

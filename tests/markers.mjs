@@ -68,8 +68,8 @@ for(const [style,last] of [[0,'T'],[1,'19'],[2,'十九']]){
   texts.length=0
   paint(canvas,new Game(19),undefined,false,false,[],{},options)
   assert.equal(texts.length,76)
-  assert.equal(texts[72],last)
-  assert.equal(texts[73],'1')
+  assert.equal(texts[36],last)
+  assert.equal(texts[74],'1')
   assert.equal(label(360,19,style),last+(style===0?'':'·')+'1')
   assert.equal(label(-1,19,style),'停着')
   options.coordinates=false
