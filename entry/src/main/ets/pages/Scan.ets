@@ -1,4 +1,4 @@
-import { Square, scoreArea } from './Photo'
+import { Square, scoreArea, framePhoto } from './Photo'
 import { camera, cameraPicker } from '@kit.CameraKit'
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
 import { image } from '@kit.ImageKit'
@@ -24,8 +24,10 @@ export struct Scan {
   @State errorText:string=''
   @State loaded:boolean=false
   @State framing:boolean=true
+  @State marks:boolean=true
   @State territory:number[]=[0,0,0]
   private box:Square=new Square(0,0,0)
+  private suggested:Square=new Square(0,0,0)
   private original:Square=new Square(0,0,0)
   private hx=0
   private hy=0
@@ -33,6 +35,7 @@ export struct Scan {
   private data:ArrayBuffer=new ArrayBuffer(0)
   private photo_width=0
   private photo_height=0
+  private photoInset=0
   private grid:Spot[]=[]
   private canvas=new CanvasRenderingContext2D(new RenderingContextSettings(true))
   private disposed=false
@@ -68,15 +71,21 @@ export struct Scan {
           const map=await src.createPixelMap({desiredPixelFormat:image.PixelMapFormat.RGBA_8888,
             desiredSize:{width:Math.round(info.size.width*scale),height:Math.round(info.size.height*scale)}})
           const size=(await map.getImageInfo()).size
+          if(Math.min(size.width,size.height)<128){
+            map.release()
+            this.errorText='照片尺寸过小，请选用更清晰的原图。'
+            return
+          }
           const buffer=new ArrayBuffer(map.getPixelBytesNumber())
-          await map.readPixelsToBuffer(buffer)
+          try {await map.readPixelsToBuffer(buffer)} catch(e){map.release();throw new Error('Unable to read pixels')}
           if(this.disposed){map.release();return}
+          this.suggested=framePhoto(buffer,size.width,size.height)
+          this.photoInset=Math.max(0,Math.floor((size.width-size.height)/2))
           this.pixels?.release()
           this.pixels=map
           this.data=buffer
           this.photo_width=size.width
           this.photo_height=size.height
-          this.ratio=this.photo_width/this.photo_height
           this.loaded=true
           this.requested=0
         } finally { src.release() }
@@ -91,12 +100,8 @@ export struct Scan {
     this.cells=[]
     this.errorText=''
     this.framing=true
-    this.ratio=this.photo_width/this.photo_height
-    if(reset){
-      const shortSide=Math.min(this.photo_width,this.photo_height)
-      const side=Math.min(shortSide,Math.max(128,Math.floor(shortSide*0.94)))
-      this.box=new Square(Math.floor((this.photo_width-side)/2),Math.floor((this.photo_height-side)/2),side)
-    }
+    this.ratio=Math.min(1,this.photo_width/this.photo_height)
+    if(reset) this.box=this.suggested
     this.draw()
   }
   beginDrag(e:GestureEvent):void {
@@ -111,11 +116,13 @@ export struct Scan {
   drag(e:GestureEvent):void {
     if(this.busy || !this.framing) return
     const k=this.photo_width/this.canvas.width
-    this.box=this.original.drag(this.photo_width,this.photo_height,e.offsetX*k,e.offsetY*k,this.hx,this.hy)
+    this.box=this.original.drag(this.photo_width,Math.max(this.photo_width,this.photo_height),e.offsetX*k,e.offsetY*k,this.hx,this.hy)
     this.draw()
   }
   async recognize(requested:number):Promise<void>{
+    if(this.busy) return
     this.busy=true
+    this.marks=true
     this.errorText=''
     this.requested=requested
     this.turn=0
@@ -125,7 +132,14 @@ export struct Scan {
     try {
       const ctx=this.getUIContext().getHostContext() as common.UIAbilityContext
       const model=await ctx.resourceManager.getRawFileContent('hmstone.bin')
-      const raw=await engine.scan(this.box.crop(this.data,this.photo_width),this.box.side,this.box.side,requested,model.buffer)
+      const pixels=this.box.crop(this.data,this.photo_width,this.photoInset)
+      const height=pixels.byteLength/(this.box.side*4)
+      if(height<128){
+        this.frame(false)
+        this.errorText='选框内的照片区域过小，请框住完整棋盘。'
+        return
+      }
+      const raw=await engine.scan(pixels,this.box.side,height,requested,model.buffer)
       if(this.disposed) return
       const result=JSON.parse(raw) as ScanResult
       if(!result.size){
@@ -137,6 +151,8 @@ export struct Scan {
       this.ratio=1
       this.n=result.size
       this.grid=result.grid
+      const inset=Math.max(0,this.photoInset-this.box.y)
+      for(const pt of this.grid) pt.y+=inset
       this.cells=result.cells
       this.territory=scoreArea(this.cells,this.n)
       this.draw()
@@ -149,8 +165,8 @@ export struct Scan {
     c.clearRect(0,0,c.width,c.height)
     const box=this.box
     if(this.framing){
-      c.drawImage(this.pixels,0,0,c.width,c.height)
       const k=c.width/this.photo_width,x=box.x*k,y=box.y*k,z=box.side*k
+      c.drawImage(this.pixels,0,this.photoInset*k,c.width,this.photo_height*k)
       c.fillStyle='#99000000'
       c.fillRect(0,0,c.width,y)
       c.fillRect(0,y+z,c.width,c.height-y-z)
@@ -172,7 +188,8 @@ export struct Scan {
       return
     }
     const zoom=c.width/box.side
-    c.drawImage(this.pixels,-box.x*zoom,-box.y*zoom,this.photo_width*zoom,this.photo_height*zoom)
+    c.drawImage(this.pixels,-box.x*zoom,(this.photoInset-box.y)*zoom,this.photo_width*zoom,this.photo_height*zoom)
+    if(!this.marks) return
     const pts=this.grid
     for(let i=0;i<pts.length;i++){
       const pt=pts[i],x=pt.x*zoom,y=pt.y*zoom
@@ -188,7 +205,7 @@ export struct Scan {
   }
   tap(e:ClickEvent):void {
     const x=this.box.side*e.x/this.canvas.width,y=this.box.side*e.y/this.canvas.height
-    if(this.grid.length && !this.busy){
+    if(this.grid.length && this.marks && !this.busy){
       let best=-1,dist=Math.pow(this.box.side/this.n*0.55,2)
       for(let i=0;i<this.grid.length;i++){
         const p=this.grid[i],d=(x-p.x)*(x-p.x)+(y-p.y)*(y-p.y)
@@ -250,7 +267,7 @@ export struct Scan {
             })
           }.width('100%').enabled(!this.busy)
           if(this.framing){
-            Text('拖动四角调整正方形，拖动中间移动。框住完整棋盘，最外线留半格空隙。').fontSize(14).fontColor($r('app.color.ink'))
+            Text('确认四角都在框内，最外线留半格空隙。拖动边角可缩放，拖动中间可移动。').fontSize(14).fontColor($r('app.color.ink'))
           } else {
             Column({space:8}){
               ForEach([1,2],(side:number)=>{
@@ -278,10 +295,14 @@ export struct Scan {
               this.option('开始识别',true,()=>{this.recognize(this.requested)})
             }.width('100%').enabled(!this.busy)
           } else {
-            Button('重新框选').fontColor($r('app.color.ink')).backgroundColor($r('app.color.card')).onClick(()=>this.frame(false)).enabled(!this.busy)
+            Row({space:8}){
+              this.option('显示标记',this.marks,()=>{this.marks=true;this.draw()})
+              this.option('对照原图',!this.marks,()=>{this.marks=false;this.draw()})
+              this.option('重新框选',false,()=>this.frame(false))
+            }.width('100%').enabled(!this.busy)
           }
           if(this.cells.length){
-            Text('只计与单方相邻的连通空区。请先点按移除死子并核对结果（空 → 黑 → 白 → 空）。选择下一手，从当前局面复盘，无此前手顺。').fontSize(14).fontColor($r('app.color.muted'))
+            Text(this.marks?'请核对棋子并移除死子，点按可切换空 → 黑 → 白 → 空。只计与单方相邻的连通空区。选择下一手，从当前局面复盘，无此前手顺。':'原图仅供对照。切回「显示标记」可点按纠错，已改动的棋子会保留。').fontSize(14).fontColor($r('app.color.muted'))
             Row({space:8}){
               this.option('黑棋先行',this.turn===1,()=>{this.turn=1})
               this.option('白棋先行',this.turn===2,()=>{this.turn=2})
