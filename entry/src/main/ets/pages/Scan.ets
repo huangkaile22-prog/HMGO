@@ -124,7 +124,7 @@ export struct Scan {
     this.draw()
     try {
       const ctx=this.getUIContext().getHostContext() as common.UIAbilityContext
-      const model=await ctx.resourceManager.getRawFileContent('stone.bin')
+      const model=await ctx.resourceManager.getRawFileContent('hmstone.bin')
       const raw=await engine.scan(this.box.crop(this.data,this.photo_width),this.box.side,this.box.side,requested,model.buffer)
       if(this.disposed) return
       const result=JSON.parse(raw) as ScanResult

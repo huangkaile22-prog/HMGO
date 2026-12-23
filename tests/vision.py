@@ -17,7 +17,7 @@ def scan(rgb):
         out=subprocess.check_output([sys.argv[1],str(file)],text=True).split(' ')
         return int(out[0]),out[1]
 
-def fixture(n,angle,warp,seed):
+def fixture(n,angle,warp,seed,density=.45):
     rng=np.random.default_rng(seed)
     size=640
     y,x=np.indices((size,size),dtype=np.float32)/size-0.5
@@ -32,7 +32,7 @@ def fixture(n,angle,warp,seed):
     rgb=np.zeros((size,size,3),np.float32)+[50,56,62]
     rgb[grid]=[192,148,90]
     rgb[grid & (np.minimum(abs(rx),abs(ry))<0.002*(n-1)) & (x>=-0.05)&(y>=-0.05)&(x<=n-0.95)&(y<=n-0.95)]=[35,20,16]
-    truth=rng.choice([0,1,2],size=(n,n),p=[0.55,0.225,0.225])
+    truth=rng.choice([0,1,2],size=(n,n),p=[1-density,density/2,density/2])
     cells=truth[j%n,i%n]
     radius=(rx*rx+ry*ry)**0.5
     for color,base in [(1,30),(2,220)]:
@@ -78,4 +78,21 @@ if len(sys.argv)>2:
 ...................""".replace('\n','').translate(str.maketrans('.BW','012'))
     assert n==19 and pred==truth
     print('Public fixture: 361/361 points; 80 black, 82 white')
-assert errors<total*0.01
+    from PIL import ImageEnhance,ImageFilter
+    photo=Image.open(path).convert('RGB')
+    for crop in [(220,30,1040,850),(275,80,987,792),(0,0,1280,854)]:
+        orig=photo.crop(crop)
+        for angle,brightness,blur in [(0,1,0),(0,.52,0),(0,1.32,0),(0,1,1.5),(4,.87,.7),(-5,1.13,0)]:
+            frame=ImageEnhance.Brightness(orig).enhance(brightness)
+            frame=frame.rotate(angle,resample=Image.Resampling.BILINEAR,expand=True)
+            assert scan(np.asarray(frame.filter(ImageFilter.GaussianBlur(blur))))==(19,truth)
+    print('PASS: 18 transformations of the public photo')
+assert errors==0
+for n in (9,13,19):
+    for k,(a,b) in enumerate([(0,0),(.1,.12),(-.17,-.15)]):
+        frame,labels=fixture(n,a,b,n+k+888,.83)
+        assert scan(frame)==(n,labels)
+    for i in range(18):
+        frame,labels=fixture(n,(i%6-3)*.074,(i%5-2)*.118,691+i,[.28,.56,.8][i//6])
+        assert scan(frame)==(n,labels)
+print('PASS: 9 dense and 54 additional synthetic boards')

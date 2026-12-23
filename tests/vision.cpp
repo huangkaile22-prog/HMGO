@@ -3,8 +3,8 @@
 #include <iostream>
 using namespace std;
 int main(int argc,char **argv){
-  vector<float> weights(13051);
-  ifstream model("entry/src/main/resources/rawfile/stone.bin",ios::binary);
+  vector<float> weights(hmvision::weightCount);
+  ifstream model("entry/src/main/resources/rawfile/hmstone.bin",ios::binary);
   if(!model.read((char*)weights.data(),weights.size()*4))return 1;
   for(int i=1;i<argc;i++){
     ifstream file(argv[i],ios::binary);

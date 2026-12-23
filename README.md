@@ -11,9 +11,9 @@
 
 ### 拍照数子实现与验证
 
-设备端 C++ 以两个方向的直线投票和透视间距拟合定位棋盘，再用 [KifuCam 的 nn_bew 模型](https://github.com/hauensteina/kifu-cam/blob/master/Assets/nn_bew.mlmodel) 对 23×23 RGB 图块分类。权重来自 Andreas Hauenstein，随包保留 [MIT 许可](entry/src/main/resources/rawfile/KifuCam-LICENSE.txt)。用 NumPy 和 coremltools 8.3 的 protobuf 模块执行 `python tools/convert_stone.py nn_bew.mlmodel` 可重新生成权重。
+设备端 C++ 综合线条、棋子轮廓中心和透视间距拟合网格。以网格间的木色与亮度作为局部参考，使用 11×11 采样和 40 个隐藏单元的三分类网络区分空点、黑子、白子。权重由合成数据训练，使用 NumPy 运行 `python tools/train_stone.py` 可重新生成。无需联网或第三方识图服务。
 
-用 C++17 编译 `c++ -O3 -std=c++17 -Ientry/src/main/cpp tests/vision.cpp -o check`，安装 NumPy、Pillow 后执行 `python tests/vision.py ./check go_board_8.png`。最后一个参数是可选的[公开实拍样本](https://github.com/skolchin/gbr/blob/master/img/go_board_8.png)。测试包含 18 个模拟网格，实拍样本另作人工逐点核对。它们不能代表所有拍摄条件。建议正对棋盘，保留四角并避免反光。
+用 C++17 编译 `c++ -O3 -std=c++17 -Ientry/src/main/cpp tests/vision.cpp -o check`，安装 NumPy、Pillow 后执行 `python tests/vision.py ./check go_board_8.png`。最后一个参数是可选的[公开实拍样本](https://github.com/skolchin/gbr/blob/master/img/go_board_8.png)。测试包含 18 张常规、9 张密集和 54 张额外模拟棋盘。实拍样本另作人工逐点核对，并生成 18 种裁剪、曝光和旋转组合。它们不能代表所有拍摄条件。建议正对棋盘，保留四角并避免反光。
 
 ## 历史版本 1.2.2 棋谱导入与导航
 

@@ -40,7 +40,7 @@ napi_value scanPhoto(napi_env env,napi_callback_info info){
      job->w<=0||job->h<=0||job->w>2000||job->h>2000||
      napi_get_arraybuffer_info(env,args[0],&pixels,&bytes)!=napi_ok||
      bytes!=size_t(job->w*job->h*4)||!pixels||
-     napi_get_arraybuffer_info(env,args[4],&weights,&len)!=napi_ok||len!=52204||!weights){
+     napi_get_arraybuffer_info(env,args[4],&weights,&len)!=napi_ok||len!=sizeof(float)*hmvision::weightCount||!weights){
     napi_throw_error(env,nullptr,"Invalid photo or classifier data");
     return nullptr;
   }

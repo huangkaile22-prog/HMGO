@@ -9,7 +9,7 @@ try {
       if($archive.GetEntry($name).Length -lt 100000){ throw "Missing $name" }
     }
   }
-  foreach ($name in 'quick.bin.gz','net.bin.gz','stone.bin','KifuCam-LICENSE.txt'){
+  foreach ($name in 'quick.bin.gz','net.bin.gz','hmstone.bin'){
     $stream=$archive.GetEntry("resources/rawfile/$name").Open()
     try { $packed=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash } finally { $stream.Dispose() }
     $source=(Get-FileHash (Join-Path $PSScriptRoot "../entry/src/main/resources/rawfile/$name")).Hash

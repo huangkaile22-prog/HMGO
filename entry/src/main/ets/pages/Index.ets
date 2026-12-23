@@ -1376,7 +1376,7 @@ struct Index {
         this.privacySection('拍照数子','仅在你主动拍摄或选取照片时通过系统相机或相册获取所选图片，在本机内存中识别。HMGO 不上传或保存原图，进入复盘后保存棋子位置和行棋方。系统相机可能将照片保存到相册。')
         this.privacySection('保存、导出与删除','对局和偏好设置保存在应用本地。你可以在系统设置中清除应用数据。导出的棋谱由你选择保存位置，需在文件管理器中单独删除。')
         this.privacySection('处理范围与期限','本政策自 2026 年 12 月 17 日生效，适用于鸿蒙应用 HMGO。应用不接入广告或行为追踪服务，不需要通讯录、定位、相机或麦克风权限。每次新建或导入的棋谱会单独保存，可在首页左滑删除，偏好保留至修改、清除数据或卸载。清除前请先导出需要的棋谱。')
-        this.privacySection('棋子识别模型','使用 KifuCam 的 nn_bew 模型（MIT），Copyright © 2018 Andreas Hauenstein。原许可随应用收录于 KifuCam-LICENSE.txt。')
+        this.privacySection('棋子识别模型','HMGO 本地棋子分类模型采用合成棋盘图块训练，结合棋盘线和棋子轮廓定位。反光、遮挡和倾斜可能影响结果，请核对后使用。')
         this.privacySection('未成年人','请与监护人一起阅读本政策。不满十四周岁请在监护人同意和指导下使用，建议用黑棋和白棋代替真实姓名。')
         this.privacySection('政策更新与反馈','处理方式改变时会更新本政策，并在需要时另行告知并征得同意。隐私问题可通过应用市场的开发者联系方式反馈。一般问题也可通过 GitHub 项目 huangkaile22-prog/HMGO 的 Issues 反馈，请勿公开私人信息或棋谱。')
         if(this.needsPrivacy){

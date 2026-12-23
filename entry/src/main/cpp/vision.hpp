@@ -23,61 +23,49 @@ struct Image {
   }
 };
 
-// Forward pass for KifuCam nn_bew. NHWC, same convolutions,
-// ReLU then affine batch normalization, valid 2x2 max pools.
+// HMGO patch network. Normalize against the exposed board between lines.
+constexpr size_t weightCount=484*40+40+40*3+3;
 struct Classifier {
   const float *params;
-  float a[23*23*8],b[23*23*8];
-  template<int C,int O,int K>
-  static void layer(const float *&weights,const float *in,float *out,int n,bool pool=false){
-    const float *bias=weights+K*K*C*O;
-    const float *scale=bias+O,*shift=scale+O;
-    const int side=pool?n/2:n;
-    for(int y=0;y<(pool?side*2:n);y++) for(int x=0;x<(pool?side*2:n);x++){
-      float v[O];
-      copy_n(bias,O,v);
-      for(int j=0;j<K;j++){
-        const int py=y+j-K/2;
-        if(py<0 || py>=n) continue;
-        for(int i=0;i<K;i++){
-          const int px=x+i-K/2;
-          if(px<0 || px>=n) continue;
-          const float *src=in+(py*n+px)*C,*kernel=weights+(j*K+i)*C*O;
-          for(int c=0;c<C;c++){
-            for(int k=0;k<O;k++) v[k]+=src[c]*kernel[c*O+k];
-          }
-        }
-      }
-      float *dest=out+(pool?y/2*side+x/2:y*n+x)*O;
-      for(int k=0;k<O;k++){
-        const float z=O==3?v[k]:max(0.f,v[k])*scale[k]+shift[k];
-        dest[k]=(pool&&((x|y)&1))?max(dest[k],z):z;
-      }
-    }
-    weights=bias+(O==3?O:3*O);
+  float base=160,warmth=70;
+  static float median(vector<float>& a){
+    auto mid=a.begin()+a.size()/2;
+    nth_element(a.begin(),mid,a.end());
+    return *mid;
   }
-  int classify(const Image& img,Point p,Point dx,Point dy){
-    float *input=a;
-    for(int y=-11;y<=11;y++) for(int x=-11;x<=11;x++){
-      float u=p.x+(x*dx.x+y*dy.x)/23,v=p.y+(x*dx.y+y*dy.y)/23;
-      int i=floorf(u),j=floorf(v);
-      u-=i; v-=j;
-      const auto *l=img.pixel(i,j),*r=img.pixel(i+1,j),*bl=img.pixel(i,j+1),*br=img.pixel(i+1,j+1);
-      for(int k=0;k<3;k++)
-        *input++=(((1-u)*l[k]+u*r[k])*(1-v)+((1-u)*bl[k]+u*br[k])*v)/128-1;
+  void calibrate(const Image &img,const Board &board){
+    vector<float> light,warm;
+    const auto &pts=board.grid;
+    const int n=board.size;
+    for(int i=0;i<n*(n-1);i++){
+      if(i%n==n-1) continue;
+      auto a=pts[i],b=pts[i+n+1];
+      auto c=img.pixel(lround((a.x+b.x)/2),lround((a.y+b.y)/2));
+      light.push_back((c[0]+2*c[1]+c[2])*.25f);
+      warm.push_back(c[0]-c[2]);
     }
+    base=median(light);
+    warmth=median(warm);
+  }
+  int classify(const Image& img,Point p,Point dx,Point dy)const{
     const float *w=params;
-    layer<3,4,3>(w,a,b,23,true);
-    layer<4,8,3>(w,b,a,11,true);
-    layer<8,16,3>(w,a,b,5);
-    layer<16,8,1>(w,b,a,5);
-    layer<8,16,3>(w,a,b,5,true);
-    layer<16,32,3>(w,b,a,2);
-    layer<32,16,1>(w,a,b,2);
-    layer<16,32,3>(w,b,a,2,true);
-    layer<32,3,1>(w,a,b,1);
-    if(w-params!=13051) throw runtime_error("Model mismatch");
-    return b[0]>b[1] && b[0]>b[2]?1:b[2]>b[1]?2:0;
+    float hidden[40]={};
+    for(int y=-5;y<=5;y++) for(int x=-5;x<=5;x++){
+      const auto *c=img.pixel(lround(p.x+(x*dx.x+y*dy.x)*.1f),
+                              lround(p.y+(x*dx.y+y*dy.y)*.1f));
+      float l=(c[0]+2*c[1]+c[2])*.25f,s=c[0]-c[2];
+      for(float f:{l/128-1,(l-base)/100,s/100,(s-warmth)/80}){
+        for(int k=0;k<40;k++) hidden[k]+=f*w[k];
+        w+=40;
+      }
+    }
+    float logits[3]={};
+    for(int k=0;k<40;k++){
+      float h=max(0.f,hidden[k]+w[k]);
+      for(int j=0;j<3;j++) logits[j]+=h*w[40+k*3+j];
+    }
+    for(int j=0;j<3;j++) logits[j]+=w[160+j];
+    return int(max_element(logits,logits+3)-logits);
   }
 };
 
@@ -97,6 +85,32 @@ struct Axis {
       if(min(gray[i-3*k],gray[i+3*k])-gray[i]>=16 ||
          min(gray[i-4*k],gray[i+4*k])-gray[i]>=25)
         ridges.emplace_back(x,y-span/2);
+    }
+    // Stone centers lie on grid lines even when the ink is completely covered.
+    // Pair opposite gradient edges, keeping only roughly uniform interiors.
+    const int dim=min(len,span);
+    for(int y=0;y<span;y++){
+      const int start=vertical?y*w:y,k=vertical?1:w;
+      int last=-1,polarity=0;
+      for(int x=2;x<len-2;x++){
+        const int idx=start+x*k;
+        int diff=gray[idx+k]-gray[idx-k];
+        if(abs(diff)<30 || abs(diff)<abs(gray[idx]-gray[idx-2*k]) ||
+           abs(diff)<=abs(gray[idx+2*k]-gray[idx])) continue;
+        const int width=x-last;
+        if(last>=0 && diff*polarity<0 && width>=dim/45 && width<=dim/8){
+          const int center=last+width/2;
+          const int level=gray[start+center*k];
+          int low=255,high=0;
+          for(int j=last+width/5;j<x-width/5;j+=2){
+            int v=gray[start+j*k];
+            low=min(low,v);high=max(high,v);
+          }
+          if(high-low<52 && (diff<0?level>125:level<100))
+            ridges.emplace_back(center,y-span/2);
+        }
+        polarity=diff;last=x;
+      }
     }
     vector<Line> best(len);
     vector<int> hist(len+2);
@@ -192,11 +206,12 @@ inline Board scan(Image img,const float *weights,int requested=0){
       if(u<0||v<0||u>=w||v>=h) valid=false;
       pts.push_back({u/scale,v/scale});
     }
-    if(valid){out.grid=move(pts);out.size=n;best=score;}
+    if(valid){out.grid=std::move(pts);out.size=n;best=score;}
   }
   if(!out.size) return out;
   Classifier classifier;
   classifier.params=weights;
+  classifier.calibrate(img,out);
   int n=out.size;
   for(int i=0;i<n*n;i++){
     const Point p=out.grid[i];
