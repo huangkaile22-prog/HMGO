@@ -78,3 +78,11 @@ for(const [style,last] of [[0,'T'],[1,'19'],[2,'十九']]){
   assert.deepEqual(texts,[])
 }
 console.log('PASS: three coordinate systems, hidden labels and pass')
+const squares=[]
+const areaCtx=new Proxy({width:324,fillRect(x,y,w,h){if(w<100)squares.push(this.fillStyle)}},{get:(o,k)=>o[k]??(()=>{})})
+const pos=new Game(9)
+pos.cur().board.splice(0,4,1,2,1,2)
+const ownership=[1,-1,-0.9,0.95,0.8,-0.9,0.1,-0.2]
+paint(areaCtx,pos,{moveInfos:[],ownership},true,false,[],{},options)
+assert.deepEqual(squares.filter(s=>s==='#000000'||s==='#FFFFFF'),['#FFFFFF','#000000','#000000','#FFFFFF'])
+console.log('PASS: territory and dead stones only')

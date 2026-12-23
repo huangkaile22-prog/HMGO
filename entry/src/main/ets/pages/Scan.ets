@@ -1,3 +1,4 @@
+import { Square, scoreArea } from './Photo'
 import { camera, cameraPicker } from '@kit.CameraKit'
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
 import { image } from '@kit.ImageKit'
@@ -22,6 +23,12 @@ export struct Scan {
   @State turn:number=0
   @State errorText:string=''
   @State loaded:boolean=false
+  @State framing:boolean=true
+  @State territory:number[]=[0,0,0]
+  private box:Square=new Square(0,0,0)
+  private original:Square=new Square(0,0,0)
+  private hx=0
+  private hy=0
   private pixels?:image.PixelMap
   private data:ArrayBuffer=new ArrayBuffer(0)
   private photo_width=0
@@ -74,9 +81,38 @@ export struct Scan {
           this.requested=0
         } finally { src.release() }
       } finally { fs.closeSync(file) }
-      await this.recognize(0)
+      this.frame(true)
     } catch(e){this.errorText='未能打开照片，请重试或从相册选择。'}
     finally {this.busy=false}
+  }
+  frame(reset:boolean):void {
+    this.turn=0
+    this.grid=[]
+    this.cells=[]
+    this.errorText=''
+    this.framing=true
+    this.ratio=this.photo_width/this.photo_height
+    if(reset){
+      const shortSide=Math.min(this.photo_width,this.photo_height)
+      const side=Math.min(shortSide,Math.max(128,Math.floor(shortSide*0.94)))
+      this.box=new Square(Math.floor((this.photo_width-side)/2),Math.floor((this.photo_height-side)/2),side)
+    }
+    this.draw()
+  }
+  beginDrag(e:GestureEvent):void {
+    if(!e.fingerList.length) return
+    this.original=this.box
+    const k=this.photo_width/this.canvas.width
+    const x=e.fingerList[0].localX*k-this.box.x,y=e.fingerList[0].localY*k-this.box.y
+    const radius=Math.min(this.box.side/3,32*k)
+    this.hx=x<radius?-1:x>this.box.side-radius?1:0
+    this.hy=y<radius?-1:y>this.box.side-radius?1:0
+  }
+  drag(e:GestureEvent):void {
+    if(this.busy || !this.framing) return
+    const k=this.photo_width/this.canvas.width
+    this.box=this.original.drag(this.photo_width,this.photo_height,e.offsetX*k,e.offsetY*k,this.hx,this.hy)
+    this.draw()
   }
   async recognize(requested:number):Promise<void>{
     this.busy=true
@@ -89,28 +125,57 @@ export struct Scan {
     try {
       const ctx=this.getUIContext().getHostContext() as common.UIAbilityContext
       const model=await ctx.resourceManager.getRawFileContent('stone.bin')
-      const raw=await engine.scan(this.data,this.photo_width,this.photo_height,requested,model.buffer)
+      const raw=await engine.scan(this.box.crop(this.data,this.photo_width),this.box.side,this.box.side,requested,model.buffer)
       if(this.disposed) return
       const result=JSON.parse(raw) as ScanResult
       if(!result.size){
+        this.frame(false)
         this.errorText='没有找到完整网格。请尽量正对棋盘，拍全四角并避免反光，或指定路数重试。'
         return
       }
+      this.framing=false
+      this.ratio=1
       this.n=result.size
       this.grid=result.grid
       this.cells=result.cells
+      this.territory=scoreArea(this.cells,this.n)
       this.draw()
-    } catch(e){this.errorText='识别未完成，请更换照片重试。'}
+    } catch(e){if(!this.disposed)this.frame(false);this.errorText='识别未完成，请更换照片重试。'}
     finally {this.busy=false}
   }
   draw():void {
     const c=this.canvas
     if(!this.pixels || !c.width || !c.height) return
     c.clearRect(0,0,c.width,c.height)
-    c.drawImage(this.pixels,0,0,c.width,c.height)
+    const box=this.box
+    if(this.framing){
+      c.drawImage(this.pixels,0,0,c.width,c.height)
+      const k=c.width/this.photo_width,x=box.x*k,y=box.y*k,z=box.side*k
+      c.fillStyle='#99000000'
+      c.fillRect(0,0,c.width,y)
+      c.fillRect(0,y+z,c.width,c.height-y-z)
+      c.fillRect(0,y,x,z)
+      c.fillRect(x+z,y,c.width-x-z,z)
+      c.lineWidth=2
+      c.strokeStyle='#FFFFFF'
+      c.strokeRect(x,y,z,z)
+      for(const a of [x,x+z]){
+        for(const b of [y,y+z]){
+          c.beginPath()
+          c.arc(a,b,9,0,Math.PI*2)
+          c.fillStyle='#FFFFFF'
+          c.fill()
+          c.strokeStyle='#222222'
+          c.stroke()
+        }
+      }
+      return
+    }
+    const zoom=c.width/box.side
+    c.drawImage(this.pixels,-box.x*zoom,-box.y*zoom,this.photo_width*zoom,this.photo_height*zoom)
     const pts=this.grid
     for(let i=0;i<pts.length;i++){
-      const pt=pts[i],x=pt.x*c.width/this.photo_width,y=pt.y*c.height/this.photo_height
+      const pt=pts[i],x=pt.x*zoom,y=pt.y*zoom
       const stone=this.cells[i]
       c.beginPath()
       c.arc(x,y,stone?Math.max(3,c.width/this.n*0.2):1.5,0,Math.PI*2)
@@ -122,9 +187,9 @@ export struct Scan {
     }
   }
   tap(e:ClickEvent):void {
-    const x=this.photo_width*e.x/this.canvas.width,y=this.photo_height*e.y/this.canvas.height
+    const x=this.box.side*e.x/this.canvas.width,y=this.box.side*e.y/this.canvas.height
     if(this.grid.length && !this.busy){
-      let best=-1,dist=Math.pow(Math.max(this.photo_width,this.photo_height)/this.n*0.65,2)
+      let best=-1,dist=Math.pow(this.box.side/this.n*0.55,2)
       for(let i=0;i<this.grid.length;i++){
         const p=this.grid[i],d=(x-p.x)*(x-p.x)+(y-p.y)*(y-p.y)
         if(d<dist){best=i;dist=d}
@@ -133,6 +198,7 @@ export struct Scan {
         const corrected=this.cells.slice()
         corrected[best]=(corrected[best]+1)%3
         this.cells=corrected
+        this.territory=scoreArea(corrected,this.n)
       }
     }
     this.draw()
@@ -164,7 +230,7 @@ export struct Scan {
           Blank()
           Text('拍照数子').fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).fontSize(23)
         }.width('100%')
-        Text('自动识别 9、13、19 路。请从正上方拍摄完整棋盘，四角留出空隙。照片只在本机识别，计数不含空地和提子。')
+        Text('自动识别 9、13、19 路。请从正上方拍摄完整棋盘，四角留出空隙。照片只在本机处理。')
           .fontColor($r('app.color.muted')).fontSize(14).lineHeight(22)
         Row({space:10}){
           this.option('拍摄棋盘',true,()=>{this.select(true)})
@@ -180,16 +246,42 @@ export struct Scan {
         if(this.loaded){
           Row({space:8}){
             ForEach([0,9,13,19],(size:number)=>{
-              this.option(size===0?'自动':size+' 路',this.requested===size,()=>{this.recognize(size)})
+              this.option(size===0?'自动':size+' 路',this.requested===size,()=>{if(this.framing)this.requested=size;else this.recognize(size)})
             })
           }.width('100%').enabled(!this.busy)
-          if(this.cells.length){
-            Text(this.n+' 路    ● 黑子 '+this.count(1)+'     ○ 白子 '+this.count(2)).fontSize(21).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+          if(this.framing){
+            Text('拖动四角调整正方形，拖动中间移动。框住完整棋盘，最外线留半格空隙。').fontSize(14).fontColor($r('app.color.ink'))
+          } else {
+            Column({space:8}){
+              ForEach([1,2],(side:number)=>{
+                Row(){
+                  Text(side===1?'● 黑棋':'○ 白棋').fontSize(16).fontColor($r('app.color.ink'))
+                  Blank()
+                  Text(this.count(side)+' 子 ＋ '+this.territory[side]+' 空').fontSize(14).fontColor($r('app.color.muted'))
+                  Text('  ＝ '+(this.count(side)+this.territory[side])).fontSize(19).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+                }.width('100%')
+              })
+              Text(this.n+' 路 · 未定 '+this.territory[0]+' 点 · 未扣贴目').fontSize(13).fontColor($r('app.color.muted'))
+            }.padding(14).backgroundColor($r('app.color.card')).borderRadius(18)
           }
-          Canvas(this.canvas).width('100%').aspectRatio(this.ratio).onReady(()=>this.draw())
+          Stack(){
+          Canvas(this.canvas).width('100%').height('100%').onReady(()=>this.draw())
             .onSizeChange(()=>this.draw()).onClick((e:ClickEvent)=>this.tap(e))
+          if(this.framing){
+            Row().width('100%').height('100%').priorityGesture(PanGesture({distance:2}).onActionStart((e:GestureEvent)=>this.beginDrag(e))
+              .onActionUpdate((e:GestureEvent)=>this.drag(e)))
+          }
+          }.width(this.ratio<0.75?'84%':'100%').aspectRatio(this.ratio)
+          if(this.framing){
+            Row({space:10}){
+              this.option('重置选框',false,()=>this.frame(true))
+              this.option('开始识别',true,()=>{this.recognize(this.requested)})
+            }.width('100%').enabled(!this.busy)
+          } else {
+            Button('重新框选').fontColor($r('app.color.ink')).backgroundColor($r('app.color.card')).onClick(()=>this.frame(false)).enabled(!this.busy)
+          }
           if(this.cells.length){
-            Text('如有误，可点按交叉点修正（空 → 黑 → 白）。选择下一手，从当前局面复盘，无此前手顺。').fontSize(14).fontColor($r('app.color.muted'))
+            Text('只计与单方相邻的连通空区。请先点按移除死子并核对结果（空 → 黑 → 白 → 空）。选择下一手，从当前局面复盘，无此前手顺。').fontSize(14).fontColor($r('app.color.muted'))
             Row({space:8}){
               this.option('黑棋先行',this.turn===1,()=>{this.turn=1})
               this.option('白棋先行',this.turn===2,()=>{this.turn=2})

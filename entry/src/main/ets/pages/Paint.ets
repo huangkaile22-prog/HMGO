@@ -94,10 +94,10 @@ export function paint(ctx:CanvasRenderingContext2D,g:Game,r:Report|undefined,are
     }
     if(area && r && !pv.length){
       const value=r.ownership[p]
-      if(Math.abs(value)>0.035){
-        const z=d*(0.16+0.42*Math.sqrt(Math.abs(value)))
+      if((!b[p] && Math.abs(value)>=0.55) || (b[p]===1 && value<=-0.75) || (b[p]===2 && value>=0.75)){
+        const z=d*(0.14+0.21*Math.abs(value))
         ctx.fillStyle=value>0?'#FFF9E9':'#171421'
-        ctx.fillRect(x-z/2-0.7,y-z/2-0.7,z+1.4,z+1.4)
+        ctx.fillRect(x-z/2-0.45,y-z/2-0.45,z+0.9,z+0.9)
         ctx.fillStyle=value>0?'#000000':'#FFFFFF'
         ctx.fillRect(x-z/2,y-z/2,z,z)
       }
